@@ -10,6 +10,20 @@ python -m ruff format --check src tests scripts examples
 python -m build
 ```
 
+CI installs the locked packages in `requirements/`. After changing a `.in` file,
+update its `.txt` file with [uv](https://docs.astral.sh/uv/):
+
+```console
+cd requirements
+uv pip compile --universal --python-version 3.12 --generate-hashes --emit-build-options dev.in -o dev.txt
+```
+
+uv keeps the versions that are already in the `.txt` file. To move one of them, for
+example after changing a range in `pyproject.toml`, add `--upgrade-package NAME`. Add
+a new requirement to `dev.in` first. One job installs `dev.txt` and `docs.txt`
+together, so the packages that they share need the same version. If a Dependabot
+security update rewrites a file for a single platform, run the command again.
+
 ## Development boundaries
 
 Keep detection with external scanners and credential changes with authorized

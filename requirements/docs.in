@@ -1,0 +1,3 @@
+# Documentation builder, kept separate from secguard's runtime dependencies.
+--only-binary :all:
+mkdocs==1.6.1

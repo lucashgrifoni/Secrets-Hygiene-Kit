@@ -14,11 +14,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from importlib.resources import files
 from pathlib import Path
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 ACTION_FILE = REPOSITORY_ROOT / "action.yml"
@@ -113,6 +116,52 @@ def test_the_gate_passes_report_paths_as_an_array(action_steps):
 
 def test_the_action_reports_a_verdict_even_when_nothing_was_gated(action):
     assert "NO-REPORTS" in action["outputs"]["verdict"]["value"]
+
+
+# ------------------------------------------------------- the repository workflows
+
+
+def test_workflows_install_only_hash_locked_packages():
+    """A version pin still lets the index, or an indirect dependency, change what runs.
+
+    The checkout has no hash, so it is installed alone and built with the locked setuptools.
+    Semgrep is the exception described in docs/repository-ci.md.
+    """
+    commands = [
+        line.strip()
+        for workflow in sorted((REPOSITORY_ROOT / ".github/workflows").glob("*.yml"))
+        for job in yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"].values()
+        for step in job.get("steps", [])
+        for line in step.get("run", "").splitlines()
+        if re.search(r"(?<![\w-])(pip3?|pipx|uvx?)(?![\w-])", line)
+    ]
+    allowed = re.compile(
+        r"python -m pip install --disable-pip-version-check"
+        r"( --require-hashes( -r requirements/[a-z]+\.txt)+| --no-deps --no-build-isolation -e \.)"
+        r"|python -m pip freeze --exclude-editable > \S+"
+    )
+
+    assert [line for line in commands if not allowed.fullmatch(line)] == [
+        "python -m pip install --disable-pip-version-check semgrep==1.179.0"
+    ]
+
+
+def test_locked_versions_satisfy_the_project_metadata():
+    """CI installs the checkout without dependencies, so pip does not compare them."""
+    metadata = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = [
+        *metadata["build-system"]["requires"],
+        *metadata["project"]["dependencies"],
+        *metadata["project"]["optional-dependencies"]["dev"],
+    ]
+    lock = (REPOSITORY_ROOT / "requirements/dev.txt").read_text(encoding="utf-8")
+    locked = re.findall(r"(?m)^([\w.-]+)==([^\s;\\]+)", lock)
+
+    for requirement in map(Requirement, declared):
+        name = canonicalize_name(requirement.name)
+        versions = [version for package, version in locked if package == name]
+        assert versions, f"{requirement} is not locked"
+        assert all(map(requirement.specifier.contains, versions)), f"{requirement}: {versions}"
 
 
 # ------------------------------------------------------- the packaged templates

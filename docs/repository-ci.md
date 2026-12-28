@@ -13,7 +13,7 @@ checks without path filters.
 | `security-ci-cd.yml` | `.github/workflows/security-ci-cd.yml` | Semgrep and Python CodeQL cover SAST; pip-audit and Trivy cover resolved dependencies; Gitleaks and Trivy cover secrets; zizmor and actionlint cover Actions. |
 | `scorecard.yml` | `.github/workflows/scorecard.yml` | Posture analysis and policy checks run on PRs with repository contents access. Authenticated publication runs only from the default branch or repository events. |
 | `deploy-github-pages.yml` | `.github/workflows/deploy-github-pages.yml` | MkDocs builds the existing CLI documentation. Deployment uses the protected `github-pages` environment on main. |
-| `dependabot.yml` | `.github/dependabot.yml` | Weekly updates cover Actions, Python project dependencies and documentation requirements. No automatic merge. |
+| `dependabot.yml` | `.github/dependabot.yml` | Weekly updates cover Actions, Python project dependencies and the locked CI packages. No automatic merge. |
 
 Snyk Code and Open Source jobs require a Snyk account and token. This repository
 does not have that credential, so the adapted pipeline uses Semgrep/CodeQL and
@@ -73,6 +73,19 @@ actionlint 1.7.12 archives are checked against their recorded SHA-256 before
 execution. Semgrep 1.179.0, zizmor 1.30.1, pip-audit 2.10.1 and MkDocs 1.6.1 are
 pinned Python tools. Semgrep's registry rules and vulnerability databases are
 fetched at run time and can change; each run preserves its reports.
+
+CI installs Python packages from the files in `requirements/`. They record the
+version and SHA-256 of every package, including indirect dependencies, and pip
+refuses anything else or a package that would have to be built. The checkout is
+installed by itself and built with the locked setuptools. Three installs are not
+locked:
+
+- Semgrep has a fixed version, but its dependencies do not. Semgrep 1.190.0 still
+  requires `mcp` 1.29.0 and `wcmatch` 8, which have published advisories and no fix
+  that it accepts. Dependency review would reject a lock file with them.
+- The clean installation checks download build and runtime dependencies, as a user's
+  installation does.
+- The composite Action does the same in the workflows that call it.
 
 Scan jobs receive permission to read repository contents. SARIF publication has a separate write
 permission and consumes artifacts from the same run. PR publication is restricted
