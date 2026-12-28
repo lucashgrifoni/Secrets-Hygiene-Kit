@@ -24,6 +24,7 @@
   that refuses it, such as `gitleaks`, `betterleaks` or `detect-secrets`. The error,
   still with exit `2`, now says that the file is empty. With the default `auto`, an
   empty file is still accepted as TruffleHog output, with a notice.
+- Add Python 3.15 to the tested versions on Linux, Windows and macOS.
 - Stage report exports before publication and replace individual files through
   same-directory temporary files. Add opt-in `--output-manifest` and
   `scan verify-outputs` for checksummed completion evidence. Multi-file rollback
