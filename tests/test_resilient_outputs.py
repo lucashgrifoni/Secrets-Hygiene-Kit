@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
+import stat
+import struct
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -69,6 +75,241 @@ def test_interrupted_publication_invalidates_old_marker_and_keeps_files_whole(
     monkeypatch.setattr(writing.os, "replace", replace)
     writing.write_outputs([(first, "new one"), (second, "new two")], manifest=marker)
     assert writing.verify_output_manifest(marker)["complete"] is True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no permission bits")
+@pytest.mark.parametrize(("umask", "expected"), [(0o022, 0o644), (0o077, 0o600)])
+def test_a_new_export_follows_the_umask(tmp_path, umask, expected):
+    """The temporary file is private, but another account may have to read the export."""
+    export, marker = tmp_path / "report.json", tmp_path / "manifest"
+    previous = os.umask(umask)
+    try:
+        writing.write_outputs([(export, "{}")], manifest=marker)
+        assert os.umask(umask) == umask, "writing must not change the umask of the process"
+    finally:
+        os.umask(previous)
+    assert [stat.S_IMODE(path.stat().st_mode) for path in (export, marker)] == [expected] * 2
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no permission bits")
+def test_a_replaced_export_keeps_its_permission_bits(tmp_path):
+    export = tmp_path / "report.json"
+    export.write_text("old")
+    export.chmod(0o664)
+    writing.write_outputs([(export, "new")])
+    assert export.read_text() == "new"
+    assert stat.S_IMODE(export.stat().st_mode) == 0o664
+
+
+def _update(path: Path, role: str) -> None:
+    """Write over an existing file as an export or as a completion marker."""
+    if role == "export":
+        writing.write_outputs([(path, "new")])
+        assert path.read_text() == "new"
+    else:
+        writing.write_outputs([(path.with_name("data.json"), "new")], manifest=path)
+        assert writing.verify_output_manifest(path)["complete"] is True
+
+
+def _access_list(*entries: tuple[int, int, int]) -> bytes:
+    """Encode a POSIX access control list as Linux stores it: tag, permissions, id."""
+    return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
+
+
+def _set_access_list(path: Path, name: str, *entries: tuple[int, int, int]) -> None:
+    try:
+        os.setxattr(path, name, _access_list(*entries))
+    except OSError as exc:
+        pytest.skip(f"this filesystem keeps no access control lists: {exc}")
+
+
+OWNER, USER, GROUP, MASK, OTHER, NOBODY = 0x01, 0x02, 0x04, 0x10, 0x20, 0xFFFFFFFF
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs Linux access control lists")
+def test_a_new_export_follows_the_access_list_of_its_directory(tmp_path):
+    """The kernel applies a default access list instead of the umask."""
+    _set_access_list(
+        tmp_path,
+        "system.posix_acl_default",
+        (OWNER, 7, NOBODY),
+        (GROUP, 0, NOBODY),
+        (OTHER, 0, NOBODY),
+    )
+    export, plain = tmp_path / "report.json", tmp_path / "plain"
+    writing.write_outputs([(export, "{}")])
+    plain.write_text("{}")
+    assert stat.S_IMODE(export.stat().st_mode) == stat.S_IMODE(plain.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs Linux access control lists")
+@pytest.mark.parametrize("role", ["export", "marker"])
+def test_a_file_keeps_its_own_access_list(tmp_path, role):
+    export, name = tmp_path / "report.json", "system.posix_acl_access"
+    export.write_text("old")
+    _set_access_list(
+        export,
+        name,
+        (OWNER, 6, NOBODY),
+        (USER, 4, 1500),
+        (GROUP, 0, NOBODY),
+        (MASK, 4, NOBODY),
+        (OTHER, 0, NOBODY),
+    )
+    before = os.getxattr(export, name)
+    _update(export, role)
+    assert os.getxattr(export, name) == before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
+@pytest.mark.parametrize("role", ["export", "marker"])
+def test_a_file_restricted_to_its_owner_stays_restricted(tmp_path, role):
+    export = tmp_path / "report.json"
+    export.write_text("old")
+
+    def icacls(*options: str) -> bytes:
+        command = ["icacls", str(export), *options]
+        return subprocess.run(command, check=True, capture_output=True).stdout
+
+    given_by_directory = icacls()
+    # Identifiers work in any language: file owner, SYSTEM and Administrators.
+    icacls("/inheritance:r", "/grant:r", "*S-1-3-4:F", "/remove:g", "*S-1-5-18", "*S-1-5-32-544")
+    restricted = icacls()
+    assert restricted != given_by_directory
+    _update(export, role)
+    assert icacls() == restricted
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no owner and group ids")
+@pytest.mark.parametrize("role", ["export", "marker"])
+def test_a_file_keeps_its_owner_and_group(tmp_path, role):
+    export = tmp_path / "report.json"
+    export.write_text("old")
+    if os.geteuid() == 0:
+        os.chown(export, 1234, 1234)
+    else:
+        others = [group for group in os.getgroups() if group != export.stat().st_gid]
+        if not others:
+            pytest.skip("this account belongs to one group")
+        os.chown(export, -1, others[0])
+    export.chmod(0o640)
+    before = export.stat()
+    _update(export, role)
+    after = export.stat()
+    assert (after.st_uid, after.st_gid) == (before.st_uid, before.st_gid)
+    assert stat.S_IMODE(after.st_mode) == 0o640
+
+
+def test_a_second_name_of_an_export_is_not_written(tmp_path):
+    """The other name can belong to a file that nobody asked secguard to write."""
+    export, other = tmp_path / "report.json", tmp_path / "other"
+    export.write_text("old")
+    os.link(export, other)
+    writing.write_outputs([(export, "new")])
+    assert [export.read_text(), other.read_text()] == ["new", "old"]
+
+
+@pytest.mark.parametrize("link", ["hard", "symbolic"])
+def test_a_file_is_never_written_in_place_through_a_link(tmp_path, monkeypatch, link):
+    export, other = tmp_path / "report.json", tmp_path / "other"
+    other.write_text("kept")
+    if link == "hard":
+        os.link(other, export)
+    else:
+        export.write_text("old")
+
+    def refuse(_, destination):
+        if link == "symbolic":  # another program changes the path after the last check
+            destination.unlink()
+            try:
+                destination.symlink_to(other)
+            except OSError as exc:
+                pytest.skip(f"cannot create symbolic links: {exc}")
+        raise OSError(errno.EBUSY, "refused")
+
+    monkeypatch.setattr(writing.os, "replace", refuse)
+    with pytest.raises(writing.UnsafeWriteError, match="link"):
+        writing.write_outputs([(export, "new")])
+    assert other.read_text() == "kept"
+
+
+def test_a_marker_written_in_place_is_invalid_until_the_set_is_complete(tmp_path, monkeypatch):
+    export, marker = tmp_path / "report.json", tmp_path / "manifest"
+    writing.write_outputs([(export, "old")], manifest=marker)
+    monkeypatch.setattr(writing, "_replacement_keeps_access", lambda path, _: path != marker)
+
+    def fail(*_):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(writing.os, "replace", fail)
+        with pytest.raises(OSError, match="disk full"):
+            writing.write_outputs([(export, "new")], manifest=marker)
+    assert marker.is_file(), "the marker keeps its access rules, so it is not removed"
+    with pytest.raises(writing.UnsafeWriteError):
+        writing.verify_output_manifest(marker)
+    writing.write_outputs([(export, "new")], manifest=marker)
+    assert writing.verify_output_manifest(marker)["complete"] is True
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="needs a directory that refuses new files"
+)
+def test_a_set_in_a_directory_that_refuses_new_files_is_updated(tmp_path):
+    directory = tmp_path / "reports"
+    export, marker = directory / "report.json", directory / "manifest"
+    writing.write_outputs([(export, "old")], manifest=marker)
+    directory.chmod(0o555)
+    try:
+        writing.write_outputs([(export, "new")], manifest=marker)
+        assert export.read_text() == "new"
+        assert writing.verify_output_manifest(marker)["complete"] is True
+        with pytest.raises(PermissionError):
+            writing.write_outputs([(directory / "another.json", "new")])
+    finally:
+        directory.chmod(0o755)
+
+
+def test_an_export_that_another_program_has_open_is_updated(tmp_path):
+    export = tmp_path / "report.json"
+    export.write_text("old")
+    with export.open():
+        writing.write_outputs([(export, "new")])
+    assert export.read_text() == "new"
+    assert not list(tmp_path.glob(".secguard-*.tmp"))
+
+
+@pytest.mark.parametrize("refused", ["replace", "chmod"])
+def test_an_export_that_cannot_be_replaced_is_written_in_place(tmp_path, monkeypatch, refused):
+    """A file mounted into a container refuses replace; some mounts refuse chmod."""
+
+    def refuse(*_):
+        raise OSError(errno.EBUSY if refused == "replace" else errno.EPERM, "refused")
+
+    export = tmp_path / "report.json"
+    export.write_text("a longer previous report")
+    monkeypatch.setattr(writing.os if refused == "replace" else Path, refused, refuse)
+    writing.write_outputs([(export, "new")])
+    assert export.read_text() == "new"
+    assert not list(tmp_path.glob(".secguard-*.tmp"))
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write to a read-only file"
+)
+def test_a_read_only_export_is_refused_and_named_before_any_file_changes(tmp_path):
+    raw, first, kept = [tmp_path / name for name in ("raw.json", "first.json", "kept.sarif")]
+    raw.write_text("[]")
+    first.write_text("old one")
+    kept.write_text("kept")
+    kept.chmod(0o444)
+    result = CliRunner().invoke(
+        app, ["scan", "check", "-i", str(raw), "--json", str(first), "--sarif", str(kept)]
+    )
+    assert result.exit_code == 2, result.output
+    assert (first.read_text(), kept.read_text()) == ("old one", "kept")
+    assert "kept.sarif" in result.output
+    assert not list(tmp_path.glob(".secguard-*.tmp"))
 
 
 @pytest.mark.parametrize("gate", ["PASS", "BLOCK"])
