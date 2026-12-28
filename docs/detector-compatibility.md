@@ -121,8 +121,8 @@ Only filesystem and Git scans are read; reports of other scans exit with `2`.
 Findings of a container, code host, bucket or URL scan can share a path without
 coming from the same place. On standard input, a patch that Betterleaks does not
 recognize, such as a UTF-16 file written by `>` in Windows PowerShell 5.1, ends as
-a complete scan without findings. To check a range of commits, use
-`betterleaks git . --revision <base>..<head>`.
+a complete scan without findings. To check a range of commits, add
+`--revision <base>..<head>` to the first command of this section.
 
 Auto-detection reads an empty file as TruffleHog output without findings and
 accepts it with a notice. A Betterleaks `.jsonl` scan killed before its first
@@ -159,12 +159,12 @@ python scripts/capture_betterleaks_v2_fixtures.py --help
 secguard parses detector reports. The corpus in
 [`tests/fixtures/producer_versions`](https://github.com/lucashgrifoni/secrets-hygiene-kit/blob/main/tests/fixtures/producer_versions) records
 formats observed by running pinned producers against synthetic inputs on
-2026-10-05. It provides regression evidence for the cases below.
+2026-12-28. It provides regression evidence for the cases below.
 
 | Producer | Version | Captured format | Positive findings | Clean findings |
 | --- | --- | --- | ---: | ---: |
 | [Gitleaks](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) | 8.30.1 | JSON array, `dir` source | 3 | 0 |
-| [TruffleHog](https://github.com/trufflesecurity/trufflehog/releases/tag/v3.97.9) | 3.97.9 | JSON Lines, `filesystem` source | 2 | 0 |
+| [TruffleHog](https://github.com/trufflesecurity/trufflehog/releases/tag/v3.101.0) | 3.101.0 | JSON Lines, `filesystem` source | 2 | 0 |
 | [detect-secrets](https://pypi.org/project/detect-secrets/1.5.0/) | 1.5.0 | Scan baseline JSON | 2 | 0 |
 
 The capture environment was Windows 11, amd64, Python 3.12.10. Gitleaks used its
@@ -225,7 +225,7 @@ the lock. Install detect-secrets and the wheel versions listed in the lock in an
 isolated environment. Keep binaries, environments and caches under the ignored
 `tests/.local` directory. `scripts/regenerate_detector_fixtures.py` writes its
 inputs, reports and receipts to the ignored
-`melhorias/09_evidencias/mel_002_detector_producers` directory.
+`tests/.local/producer_versions` directory.
 
 The capture uses these producer arguments from the synthetic directory:
 
@@ -243,13 +243,12 @@ reports and applies the transformations above. It accepts explicit CLI paths:
 python scripts/regenerate_detector_fixtures.py --gitleaks <GITLEAKS_CLI> --trufflehog <TRUFFLEHOG_CLI> --detect-secrets <DETECT_SECRETS_CLI>
 ```
 
-For the recorded Windows capture, Python's legacy path limit prevented normal
-imports from the long checkout path. A temporary drive mapping to the evidence
-directory, which then also held the isolated environment, and a `.py` loader
-supplied the isolated package directory on `sys.path`, then called the unmodified
-`detect_secrets.main.main` entrypoint under `python -S`. The loader's digest and kind are recorded in the manifest;
-the package itself came from the verified wheel. The loader changed no detector
-logic. A short checkout path can use the ordinary detect-secrets executable.
+The recorded Windows capture ran detect-secrets through a `.py` loader instead of
+its installed command. The loader put the folder with the installed wheels on
+`sys.path`, then called the unmodified `detect_secrets.main.main` entrypoint under
+`python -S`. The manifest records its digest and kind; the package itself came from
+the verified wheel. The loader changed no detector logic, and an ordinary
+environment can use the detect-secrets executable.
 
 The native binary lock covers the recorded Windows distributions. To capture a
 different distribution, verify its official asset and update the executable
@@ -259,7 +258,7 @@ Verification-capable producers ran with `--no-verification` or `--no-verify`,
 and TruffleHog ran with `--no-update`. Provider credentials were excluded from
 the child environment. These controls do not constitute an operating-system
 network sandbox or a measurement of all network activity. Flag semantics are
-documented in the pinned [TruffleHog source](https://github.com/trufflesecurity/trufflehog/blob/v3.97.9/main.go)
+documented in the pinned [TruffleHog source](https://github.com/trufflesecurity/trufflehog/blob/v3.101.0/main.go)
 and [detect-secrets documentation](https://github.com/Yelp/detect-secrets/blob/v1.5.0/README.md).
 
 ## Regression checks and limits

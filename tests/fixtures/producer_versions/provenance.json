@@ -1,5 +1,5 @@
 {
-  "captured_on": "2026-10-05",
+  "captured_on": "2026-12-28",
   "curation_clock": "2026-10-05T00:00:00Z",
   "input_scope": "Fresh directories containing only script-generated synthetic config.env",
   "isolation": "Controlled paths, environment and flags; no network sandbox claimed",
@@ -21,7 +21,7 @@
           "input_sha256": "8893a1472e177dcbf1c1d4462a24d4b4e92f801d59c5b0eaa63fef893362ed8e",
           "kind": "real-producer-report-with-documented-redaction",
           "observed": [],
-          "raw_sha256": "c5970ceecada849cb8b6d31d02e442612f476afd789a97c5fdc1bee90d6beb63"
+          "raw_sha256": "635e81ead9650b8a6ff4c95a4248592b86b5239d1cb26c97278e5fd1e5032714"
         },
         "malformed": {
           "fixture": "detect-secrets-1.5.0/malformed.json",
@@ -56,11 +56,11 @@
               "verified": false
             }
           ],
-          "raw_sha256": "a74acf7e43bf18ae4a656b44b43cc7c97595c0e11d57e9e52d755a063f6cc0b7"
+          "raw_sha256": "f0e86b70d43433f04f521509015783d096c5dbcb183eebf33ab76839fa8e71b6"
         }
       },
       "entrypoint_kind": "python-cli-loader",
-      "entrypoint_sha256": "516423f8debd9d20ea3c7fcd3153ffcccfb922bfdee25f0a16cbac155526aa20",
+      "entrypoint_sha256": "e95a6ac0ac2efa6a2965a1581a4983683d44fa22bfa3426663ca7ba5c7b78818",
       "source": "https://pypi.org/project/detect-secrets/1.5.0/",
       "version": "1.5.0",
       "version_output": "1.5.0"
@@ -137,7 +137,7 @@
               "rule": "github-pat"
             }
           ],
-          "raw_sha256": "f933ade83717ecfa55a965d7eae605719550aebdb182f04169b35c9ea6d307d1"
+          "raw_sha256": "39cfc8e4026cf9b72980dd69b61dbd60acf4a7093493de9c7038e8c7db4a0a5c"
         }
       },
       "entrypoint_kind": "native-cli",
@@ -164,7 +164,7 @@
           ],
           "cwd": "<SYNTHETIC_CASE_DIR>",
           "exit_code": 0,
-          "fixture": "trufflehog-3.97.9/clean.jsonl",
+          "fixture": "trufflehog-3.101.0/clean.jsonl",
           "fixture_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "input_sha256": "8893a1472e177dcbf1c1d4462a24d4b4e92f801d59c5b0eaa63fef893362ed8e",
           "kind": "real-producer-report-with-documented-redaction",
@@ -172,7 +172,7 @@
           "raw_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         },
         "malformed": {
-          "fixture": "trufflehog-3.97.9/malformed.jsonl",
+          "fixture": "trufflehog-3.101.0/malformed.jsonl",
           "fixture_sha256": "810bd6a40d1afe6bfd58866b2aee38d16b93ccd5609a3df696bce8c94dd632ef",
           "kind": "derived-invalid-input-not-emitted-by-producer",
           "mutation": "Replace the first rule name with an object containing a canary"
@@ -193,7 +193,7 @@
           ],
           "cwd": "<SYNTHETIC_CASE_DIR>",
           "exit_code": 0,
-          "fixture": "trufflehog-3.97.9/positive.jsonl",
+          "fixture": "trufflehog-3.101.0/positive.jsonl",
           "fixture_sha256": "8c464bc2c603097a1cc4d2ae7762827ce5675e2a371fc8e9f93105c49cdc9cee",
           "input_sha256": "ca7f0813474e16ff3c276bb4788a9db5a295fc07e265a614792f0336508199dd",
           "kind": "real-producer-report-with-documented-redaction",
@@ -211,19 +211,19 @@
               "verified": false
             }
           ],
-          "raw_sha256": "bd5d4987f69aa89fc8f0d19688040afb7e0b127f2d28d421a71bc8bddfaa2588"
+          "raw_sha256": "49184bee91cb18fd3549b7de8c678ae7c359f52dd6d5d405b3c3a798d889ed47"
         }
       },
       "entrypoint_kind": "native-cli",
-      "entrypoint_sha256": "a1825a8b0feb00a0a3a2b1fed765fdde4d0d65c9e775adb91ff5be15170ec5db",
-      "source": "https://github.com/trufflesecurity/trufflehog/releases/tag/v3.97.9",
-      "version": "3.97.9",
-      "version_output": "trufflehog 3.97.9"
+      "entrypoint_sha256": "dad7d9bcf3e968bcf1d3970f9ec042cbc946d47b7c1f3e2d7c6741502207caaf",
+      "source": "https://github.com/trufflesecurity/trufflehog/releases/tag/v3.101.0",
+      "version": "3.101.0",
+      "version_output": "trufflehog 3.101.0"
     }
   },
   "python": "3.12.10",
   "schema": "secguard.producer-fixtures/v1",
-  "script_sha256": "fcb0f6cdb32c0438dc5d3bfff99f1c8ae8f695993aeb9e28a3e5eca135d4f365",
-  "source_lock_sha256": "9f63008e31b2bde1cd7c356195fe8b797d8d98bfb97d4af5c7a87d54413ec37d",
+  "script_sha256": "ad6fce5d8f58abe0ef3114102fab9cc3bda46f7380f15d82691e487021cfc41a",
+  "source_lock_sha256": "c880e7215abe61991bdf920d99b29481b4a7611881297802dc14a10960f8a1fb",
   "verification": "Disabled by --no-verification / --no-verify; no provider validation"
 }

@@ -25,6 +25,8 @@
   still with exit `2`, now says that the file is empty. With the default `auto`, an
   empty file is still accepted as TruffleHog output, with a notice.
 - Add Python 3.15 to the tested versions on Linux, Windows and macOS.
+- Repeat the producer capture with TruffleHog 3.101.0. Its redacted reports are
+  identical to those of 3.97.9.
 - Stage report exports before publication and replace individual files through
   same-directory temporary files. Add opt-in `--output-manifest` and
   `scan verify-outputs` for checksummed completion evidence. Multi-file rollback
