@@ -30,12 +30,6 @@ SHAPES = ["json", "jsonl"]
 FORMATS = ["auto", "betterleaks"]
 
 
-@pytest.fixture(autouse=True)
-def away_from_local_waivers(tmp_path, monkeypatch):
-    """The gate also reads .secguard/waivers.yaml from the current folder."""
-    monkeypatch.chdir(tmp_path)
-
-
 def match():
     return {
         "full": CANARY,

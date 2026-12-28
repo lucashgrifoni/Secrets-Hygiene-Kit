@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 from conftest import (
     ALL_REPORTS,
@@ -18,6 +19,7 @@ from typer.testing import CliRunner
 from secguard import __version__
 from secguard.cli import app as cli_app
 from secguard.cli.app import app
+from secguard.core.detectors import SUPPORTED_FORMATS
 
 runner = CliRunner()
 FIXTURE_FILE = SYNTHETIC_REPORT
@@ -597,6 +599,32 @@ def test_scan_check_treats_an_empty_report_as_a_clean_scan(tmp_path):
     assert "PASS" in result.output
     # Silence would hide a detector that crashed, which leaves the same file.
     assert "trufflehog.jsonl is empty; treating it as zero findings" in result.output
+
+
+@pytest.mark.parametrize("report_format", sorted(set(SUPPORTED_FORMATS) - {"trufflehog"}))
+def test_an_empty_report_that_is_refused_is_not_called_zero_findings(report_format, tmp_path):
+    empty = tmp_path / "report.json"
+    empty.write_text("", encoding="utf-8")
+
+    result = runner.invoke(app, ["scan", "check", "--input", str(empty), "--format", report_format])
+
+    output = " ".join(result.output.split())
+    assert result.exit_code == 2
+    assert f"report.json is empty; {report_format} requires a JSON payload" in output
+    assert "A detector that failed to run leaves the same file behind" in output
+    assert "zero findings" not in output
+    assert "every one of" not in output
+
+
+def test_an_accepted_empty_report_is_not_announced_when_another_is_refused(tmp_path):
+    empty = tmp_path / "trufflehog.jsonl"
+    empty.touch()
+    absent = tmp_path / "absent.json"
+
+    result = runner.invoke(app, ["scan", "check", "-i", str(empty), "-i", str(absent)])
+
+    assert result.exit_code == 2
+    assert "zero findings" not in result.output
 
 
 def test_scan_check_without_input_is_an_input_error():
