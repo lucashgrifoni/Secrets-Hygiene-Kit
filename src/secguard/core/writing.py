@@ -13,47 +13,26 @@ symlink by design; below it, the tree is whatever the checkout contains.
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import hashlib
 import json
 import os
 import re
+import secrets
 import stat
 import tempfile
 from pathlib import Path
+from typing import IO
 
 
 class UnsafeWriteError(Exception):
     """Raised for a linked, unusable, or conflicting output destination."""
 
 
-def _in_place_mode(path: Path) -> int:
-    """Return the permission bits that writing the destination in place would leave.
-
-    A temporary file is private to its owner, and replacing a file needs no write
-    permission on it. Without this, an export would change who can read it, and a
-    read-only file would be lost.
-    """
-    information = _stat_if_present(path)
-    if information is None:
-        mask = os.umask(0)
-        os.umask(mask)
-        return 0o666 & ~mask
-    if not os.access(path, os.W_OK):
-        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
-    return information.st_mode & 0o777
-
-
-def _stage_output(path: Path, content: str) -> Path:
-    """Prepare an exclusive UTF-8 file on the destination filesystem."""
-    assert_output_paths([path], [])
-    mode = _in_place_mode(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    assert_output_paths([path], [])
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
+def _open_temporary(path: Path, *, private: bool) -> IO[str]:
+    """Create an exclusive file beside the destination."""
+    if private:
+        return tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
             newline="\n",
@@ -61,38 +40,115 @@ def _stage_output(path: Path, content: str) -> Path:
             prefix=".secguard-",
             suffix=".tmp",
             delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
+        )
+    # Like any new file, it follows the umask or the access list of its directory.
+    name = path.parent / f".secguard-{secrets.token_hex(8)}.tmp"
+    return name.open("x", encoding="utf-8", newline="\n")
+
+
+def _windows_access(path: Path) -> bytes:
+    """Return the owner, group and access control list of a file on Windows."""
+    import ctypes
+
+    read = ctypes.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
+    owner_group_and_list = 1 | 2 | 4  # *_SECURITY_INFORMATION
+    size = ctypes.c_ulong()
+    read(str(path), owner_group_and_list, None, 0, ctypes.byref(size))
+    descriptor = ctypes.create_string_buffer(size.value)
+    if not read(str(path), owner_group_and_list, descriptor, size, ctypes.byref(size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return descriptor.raw
+
+
+def _access(path: Path) -> tuple[object, ...]:
+    """Return what decides who can open a file, and how many names it has."""
+    information = path.stat()
+    details: object = None
+    if os.name == "nt":
+        details = information.st_file_attributes, _windows_access(path)
+    elif hasattr(os, "listxattr"):  # Linux keeps access control lists and labels here
+        details = {name: os.getxattr(path, name) for name in os.listxattr(path)}
+    mode = stat.S_IMODE(information.st_mode)
+    return information.st_uid, information.st_gid, mode, information.st_nlink, details
+
+
+def _replacement_keeps_access(path: Path, temporary: Path) -> bool:
+    """Copy the permission bits, then check that nobody gains or loses access."""
+    try:
+        temporary.chmod(path.stat().st_mode & 0o777)
+        return _access(temporary) == _access(path)
+    except OSError:  # some mounted filesystems refuse chmod or hide access lists
+        return False
+
+
+def _stage_output(path: Path, content: str) -> Path | None:
+    """Prepare a UTF-8 file that can replace the destination.
+
+    Return None when the destination has to be written in place: a replacement is
+    a new file, and it would change who can open this one, or its directory
+    refuses new files.
+    """
+    assert_output_paths([path], [])
+    exists = _stat_if_present(path) is not None
+    if exists and not os.access(path, os.W_OK):
+        # Replacing a file needs no write permission on it.
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    assert_output_paths([path], [])
+    try:
+        stream = _open_temporary(path, private=exists)
+    except OSError as exc:
+        if exists and exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
+            return None
+        raise
+    temporary = Path(stream.name)
+    try:
+        with stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        with contextlib.suppress(OSError):  # some mounted filesystems refuse chmod
-            temporary.chmod(mode)
-        return temporary
+        if not exists or _replacement_keeps_access(path, temporary):
+            return temporary
     except BaseException:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
         raise
+    temporary.unlink()
+    return None
+
+
+def _publish(path: Path, content: str, temporary: Path | None) -> None:
+    """Replace the destination, or write it in place when it cannot be replaced."""
+    if temporary is not None:
+        try:
+            os.replace(temporary, path)
+            return
+        except OSError as exc:
+            # A file mounted into a container, or open in another program on Windows.
+            if exc.errno not in {errno.EBUSY, errno.EACCES}:
+                raise
+    path.write_text(content, encoding="utf-8", newline="\n")
 
 
 def write_outputs(
     outputs: list[tuple[Path, str]], *, manifest: Path | None = None, gate: str = "PASS"
 ) -> None:
-    """Stage all content, replace each file, publish an optional completion marker last.
+    """Stage all content, publish each file, publish an optional completion marker last.
 
-    Each replace preserves its old destination on failure. Multiple replaces do
-    not form a transaction. A marker from an earlier run is removed before the
-    first replace, so a partially published set never retains a valid marker.
-    No concurrent writer or power-loss/directory-durability guarantee is made.
+    Each replace preserves its old destination on failure. A destination that
+    cannot be replaced without changing who can open it is written in place.
+    Several files do not form a transaction. A marker from an earlier run is
+    removed before the first file changes, so a partially published set never
+    retains a valid marker. No concurrent writer or power-loss/directory-durability
+    guarantee is made.
     """
     destinations = [path for path, _ in outputs]
     assert_output_paths([*destinations, *([manifest] if manifest is not None else [])], [])
     if manifest is not None and (not outputs or gate not in {"PASS", "BLOCK"}):
         raise UnsafeWriteError("a completion manifest requires file exports and a valid decision")
-    staged: list[tuple[Path, Path]] = []
+    staged: list[tuple[Path, str, Path | None]] = []
     try:
         for path, content in outputs:
-            staged.append((path, _stage_output(path, content)))
+            staged.append((path, content, _stage_output(path, content)))
         if manifest is not None:
             payload = {
                 "schema": "secguard.outputs/v1",
@@ -107,18 +163,20 @@ def write_outputs(
                     for path, content in outputs
                 ],
             }
-            staged.append((manifest, _stage_output(manifest, json.dumps(payload, indent=2) + "\n")))
+            marker = json.dumps(payload, indent=2) + "\n"
+            staged.append((manifest, marker, _stage_output(manifest, marker)))
         # Recheck the whole set after directory creation and staging, before
         # invalidating a previous completion marker or publishing anything.
-        assert_output_paths([path for path, _ in staged], [])
+        assert_output_paths([path for path, _, _ in staged], [])
         if manifest is not None:
             manifest.unlink(missing_ok=True)
-        for path, temporary in staged:
+        for path, content, temporary in staged:
             assert_output_paths([path], [])
-            os.replace(temporary, path)
+            _publish(path, content, temporary)
     finally:
-        for _, temporary in staged:
-            temporary.unlink(missing_ok=True)
+        for _, _, temporary in staged:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
 
 def verify_output_manifest(path: Path) -> dict:

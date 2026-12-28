@@ -7,14 +7,19 @@ prepare UTF-8 files in exclusive temporaries in the destination directory, flush
 and fsync their content, then replace the destination. A failure before
 replacement preserves the previous file.
 
-A new file follows the umask, a replaced file keeps its permission bits, and a
-read-only file is refused with `2`. Replacement does not retain the previous
-inode, owner, group, ACL or extended attributes. On Windows, effective access also
-depends on the destination directory's ACL.
+A new export gets the permissions of any new file in its directory, from the umask
+or from an inherited access control list. An existing export is replaced only when
+nobody gains or loses access: the new file must have the same owner, group,
+permission bits, access control list and number of hard links and, on Linux, the
+same extended attributes. In the other cases secguard writes the existing file in
+place, as 1.0.0 does. It also does so when the directory refuses new files, for a
+single file mounted into a container, and for a file that another program has open
+on Windows. An interruption while writing in place can leave an incomplete file,
+which the completion marker below detects.
 
-The destination directory must allow new files. A writable file in a directory
-that does not, or a single file mounted into a container, exits with `2`: choose
-or mount a directory instead.
+A write-protected file is refused with `2` before any export changes. On macOS,
+secguard does not compare access control lists: a list set on the export itself is
+lost when the file is replaced.
 
 `scan check` renders and stages every requested export before publication.
 Staging failure leaves existing exports unchanged. Replacement remains
@@ -35,11 +40,11 @@ UTF-8 byte count and SHA-256 digest. It requires at least one file export and
 cannot collide with inputs, policies or any export.
 
 An existing marker remains valid if rendering or staging fails without changing
-artifacts. It is removed before the first artifact replacement. The new marker
-is published last. A missing marker, missing artifact or changed digest means
-the selected set cannot be accepted as complete. Verification exits `0` for a
-complete set, including a preserved `BLOCK`; it exits `2` for invalid, missing
-or changed content. This command checks file integrity, not policy acceptance,
+artifacts. It is removed before the first artifact changes, and the new marker is
+created last, so its directory must allow new files. A missing marker, missing
+artifact or changed digest means the selected set cannot be accepted as complete.
+Verification exits `0` for a complete set, including a preserved `BLOCK`; it exits
+`2` for invalid, missing or changed content. This command checks file integrity, not policy acceptance,
 provenance, authenticity or scanner coverage. Keep the check's original exit
 code when using this in CI. Consumers must opt into requiring the marker.
 

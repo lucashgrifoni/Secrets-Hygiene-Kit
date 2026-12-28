@@ -28,11 +28,12 @@
 - Repeat the producer capture with TruffleHog 3.101.0. Its redacted reports are
   identical to those of 3.97.9.
 - Stage report exports before publication and replace individual files through
-  same-directory temporary files. New exports follow the umask and replaced ones
-  keep their permission bits, as before. The destination directory must now allow
-  new files, so a single file mounted into a container exits with `2`. Add opt-in
-  `--output-manifest` and `scan verify-outputs` for checksummed completion
-  evidence. Multi-file rollback and filesystem isolation are not provided.
+  same-directory temporary files. As before, an export keeps its owner, group and
+  permissions, and a new one follows the umask or the access control list of its
+  directory. An export that cannot be replaced without changing who can open it is
+  written in place. Add opt-in `--output-manifest` and `scan verify-outputs` for
+  checksummed completion evidence. Multi-file rollback and filesystem isolation are
+  not provided.
 - Add opt-in `--minimize-metadata` to check, normalize and report: remove caller
   prose after deriving identities, retain stable schemas and gate semantics,
   and minimize processing diagnostics. Identity/location fields still require

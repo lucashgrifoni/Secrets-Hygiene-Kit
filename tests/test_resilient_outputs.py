@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
 import stat
+import struct
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -97,14 +101,143 @@ def test_a_replaced_export_keeps_its_permission_bits(tmp_path):
     assert stat.S_IMODE(export.stat().st_mode) == 0o664
 
 
-def test_a_filesystem_that_refuses_chmod_still_gets_the_export(tmp_path, monkeypatch):
-    def refuse(self, mode):
-        raise PermissionError("chmod is not supported")
+def _access_list(*entries: tuple[int, int, int]) -> bytes:
+    """Encode a POSIX access control list as Linux stores it: tag, permissions, id."""
+    return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
+
+
+def _set_access_list(path: Path, name: str, *entries: tuple[int, int, int]) -> None:
+    try:
+        os.setxattr(path, name, _access_list(*entries))
+    except OSError as exc:
+        pytest.skip(f"this filesystem keeps no access control lists: {exc}")
+
+
+OWNER, USER, GROUP, MASK, OTHER, NOBODY = 0x01, 0x02, 0x04, 0x10, 0x20, 0xFFFFFFFF
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs Linux access control lists")
+def test_a_new_export_follows_the_access_list_of_its_directory(tmp_path):
+    """The kernel applies a default access list instead of the umask."""
+    _set_access_list(
+        tmp_path,
+        "system.posix_acl_default",
+        (OWNER, 7, NOBODY),
+        (GROUP, 0, NOBODY),
+        (OTHER, 0, NOBODY),
+    )
+    export, plain = tmp_path / "report.json", tmp_path / "plain"
+    writing.write_outputs([(export, "{}")])
+    plain.write_text("{}")
+    assert stat.S_IMODE(export.stat().st_mode) == stat.S_IMODE(plain.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs Linux access control lists")
+def test_an_export_keeps_its_own_access_list(tmp_path):
+    export, name = tmp_path / "report.json", "system.posix_acl_access"
+    export.write_text("old")
+    _set_access_list(
+        export,
+        name,
+        (OWNER, 6, NOBODY),
+        (USER, 4, 1500),
+        (GROUP, 0, NOBODY),
+        (MASK, 4, NOBODY),
+        (OTHER, 0, NOBODY),
+    )
+    before = os.getxattr(export, name)
+    writing.write_outputs([(export, "new")])
+    assert export.read_text() == "new"
+    assert os.getxattr(export, name) == before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
+def test_an_export_restricted_to_its_owner_stays_restricted(tmp_path):
+    export = tmp_path / "report.json"
+    export.write_text("old")
+
+    def icacls(*options: str) -> bytes:
+        command = ["icacls", str(export), *options]
+        return subprocess.run(command, check=True, capture_output=True).stdout
+
+    given_by_directory = icacls()
+    # Identifiers work in any language: file owner, SYSTEM and Administrators.
+    icacls("/inheritance:r", "/grant:r", "*S-1-3-4:F", "/remove:g", "*S-1-5-18", "*S-1-5-32-544")
+    restricted = icacls()
+    assert restricted != given_by_directory
+    writing.write_outputs([(export, "new")])
+    assert export.read_text() == "new"
+    assert icacls() == restricted
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no owner and group ids")
+def test_an_export_keeps_its_owner_and_group(tmp_path):
+    export = tmp_path / "report.json"
+    export.write_text("old")
+    if os.geteuid() == 0:
+        os.chown(export, 1234, 1234)
+    else:
+        others = [group for group in os.getgroups() if group != export.stat().st_gid]
+        if not others:
+            pytest.skip("this account belongs to one group")
+        os.chown(export, -1, others[0])
+    export.chmod(0o640)
+    before = export.stat()
+    writing.write_outputs([(export, "new")])
+    after = export.stat()
+    assert export.read_text() == "new"
+    assert (after.st_uid, after.st_gid) == (before.st_uid, before.st_gid)
+    assert stat.S_IMODE(after.st_mode) == 0o640
+
+
+def test_every_name_of_an_export_gets_the_new_content(tmp_path):
+    export, second_name = tmp_path / "report.json", tmp_path / "latest.json"
+    export.write_text("old")
+    os.link(export, second_name)
+    writing.write_outputs([(export, "new")])
+    assert [export.read_text(), second_name.read_text()] == ["new", "new"]
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="needs a directory that refuses new files"
+)
+def test_an_export_in_a_directory_that_refuses_new_files_is_updated(tmp_path):
+    directory = tmp_path / "reports"
+    directory.mkdir()
+    export = directory / "report.json"
+    export.write_text("old")
+    directory.chmod(0o555)
+    try:
+        writing.write_outputs([(export, "new")])
+        assert export.read_text() == "new"
+        with pytest.raises(PermissionError):
+            writing.write_outputs([(directory / "another.json", "new")])
+    finally:
+        directory.chmod(0o755)
+
+
+def test_an_export_that_another_program_has_open_is_updated(tmp_path):
+    export = tmp_path / "report.json"
+    export.write_text("old")
+    with export.open():
+        writing.write_outputs([(export, "new")])
+    assert export.read_text() == "new"
+    assert not list(tmp_path.glob(".secguard-*.tmp"))
+
+
+@pytest.mark.parametrize("refused", ["replace", "chmod"])
+def test_an_export_that_cannot_be_replaced_is_written_in_place(tmp_path, monkeypatch, refused):
+    """A file mounted into a container refuses replace; some mounts refuse chmod."""
+
+    def refuse(*_):
+        raise OSError(errno.EBUSY if refused == "replace" else errno.EPERM, "refused")
 
     export = tmp_path / "report.json"
-    monkeypatch.setattr(Path, "chmod", refuse)
-    writing.write_outputs([(export, "{}")])
-    assert export.read_text() == "{}"
+    export.write_text("a longer previous report")
+    monkeypatch.setattr(writing.os if refused == "replace" else Path, refused, refuse)
+    writing.write_outputs([(export, "new")])
+    assert export.read_text() == "new"
+    assert not list(tmp_path.glob(".secguard-*.tmp"))
 
 
 @pytest.mark.skipif(
