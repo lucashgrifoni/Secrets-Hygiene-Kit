@@ -21,7 +21,7 @@ from secguard.core.detectors import load_report, load_reports
 from secguard.core.findings import FindingParseError
 
 CORPUS = Path(__file__).parent / "fixtures/producer_versions"
-VERSIONS = {"gitleaks": "8.30.1", "trufflehog": "3.97.9", "detect-secrets": "1.5.0"}
+VERSIONS = {"gitleaks": "8.30.1", "trufflehog": "3.101.0", "detect-secrets": "1.5.0"}
 EXPECTED = {
     "gitleaks": [
         ("gitleaks:aws-access-token", "aws-access-key", "high", 2, None),

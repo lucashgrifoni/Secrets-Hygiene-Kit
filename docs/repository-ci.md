@@ -9,7 +9,7 @@ checks without path filters.
 
 | Supplied template | Repository configuration | Adaptation |
 | --- | --- | --- |
-| `github-ci-cd.yml` | `.github/workflows/ci.yml` | Ruff, pytest, distribution, Action and installation checks cover Linux/Windows/macOS with Python 3.12/3.13/3.14. The Action also runs on Windows; an actual OPA job checks the packaged policy. |
+| `github-ci-cd.yml` | `.github/workflows/ci.yml` | pytest, distribution and installation checks cover Linux/Windows/macOS with Python 3.12/3.13/3.14/3.15. Ruff runs on Linux and the Action on Linux and Windows, both with Python 3.12; an actual OPA job checks the packaged policy. |
 | `security-ci-cd.yml` | `.github/workflows/security-ci-cd.yml` | Semgrep and Python CodeQL cover SAST; pip-audit and Trivy cover resolved dependencies; Gitleaks and Trivy cover secrets; zizmor and actionlint cover Actions. |
 | `scorecard.yml` | `.github/workflows/scorecard.yml` | Posture analysis and policy checks run on PRs with repository contents access. Authenticated publication runs only from the default branch or repository events. |
 | `deploy-github-pages.yml` | `.github/workflows/deploy-github-pages.yml` | MkDocs builds the existing CLI documentation. Deployment uses the protected `github-pages` environment on main. |
@@ -60,7 +60,7 @@ Individual security gates, the aggregate gates and `Documentation build` are
 required. Publishing artifacts, an absent job or a green workflow with skipped
 scanning is insufficient.
 
-The CLI matrix has nine OS/Python combinations. Additional Action cases distinguish
+The CLI matrix has twelve OS/Python combinations. Additional Action cases distinguish
 an optional absent default waiver from an explicitly selected absent file.
 The `OPA policy contract` job verifies allow, deny, compilation failure and
 undefined decisions with a checksum-verified OPA 1.21.1 binary. `Release checks`
@@ -70,9 +70,9 @@ requires that job to succeed.
 
 Actions are pinned to full commit SHAs. Gitleaks 8.30.1, Trivy 0.75.0 and
 actionlint 1.7.12 archives are checked against their recorded SHA-256 before
-execution. Semgrep 1.179.0, zizmor 1.30.1, pip-audit 2.10.1 and MkDocs 1.6.1 are
-pinned Python tools. Semgrep's registry rules and vulnerability databases are
-fetched at run time and can change; each run preserves its reports.
+execution. Semgrep is pinned to 1.179.0; the versions of zizmor, pip-audit and
+MkDocs are in `requirements/`. Semgrep's registry rules and vulnerability
+databases are fetched at run time and can change; each run preserves its reports.
 
 CI installs Python packages from the files in `requirements/`. They record the
 version and SHA-256 of every package, including indirect dependencies, and pip
@@ -82,7 +82,8 @@ locked:
 
 - Semgrep has a fixed version, but its dependencies do not. Semgrep 1.190.0 still
   requires `mcp` 1.29.0 and `wcmatch` 8, which have published advisories and no fix
-  that it accepts. Dependency review would reject a lock file with them.
+  that it accepts. A lock file would record those versions, and this repository keeps
+  no exception for known vulnerabilities.
 - The clean installation checks download build and runtime dependencies, as a user's
   installation does.
 - The composite Action does the same in the workflows that call it.

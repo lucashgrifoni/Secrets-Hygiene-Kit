@@ -1,6 +1,6 @@
 # Contributing
 
-Use Python 3.12, 3.13 or 3.14 in a virtual environment.
+Use Python 3.12, 3.13, 3.14 or 3.15 in a virtual environment.
 
 ```console
 python -m pip install -e ".[dev]"

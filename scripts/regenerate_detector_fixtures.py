@@ -20,13 +20,13 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = REPO_ROOT / "tests/fixtures/producer_versions"
-EVIDENCE = REPO_ROOT / "melhorias/09_evidencias/mel_002_detector_producers"
-VERSIONS = {"gitleaks": "8.30.1", "trufflehog": "3.97.9", "detect-secrets": "1.5.0"}
+EVIDENCE = REPO_ROOT / "tests/.local/producer_versions"
+VERSIONS = {"gitleaks": "8.30.1", "trufflehog": "3.101.0", "detect-secrets": "1.5.0"}
 FIXTURE_CLOCK = "2026-10-05T00:00:00Z"
 SOURCE_LOCK = FIXTURES / "producer-lock.json"
 SOURCES = {
     "gitleaks": "https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1",
-    "trufflehog": "https://github.com/trufflesecurity/trufflehog/releases/tag/v3.97.9",
+    "trufflehog": "https://github.com/trufflesecurity/trufflehog/releases/tag/v3.101.0",
     "detect-secrets": "https://pypi.org/project/detect-secrets/1.5.0/",
 }
 RAW_FIELDS = {
