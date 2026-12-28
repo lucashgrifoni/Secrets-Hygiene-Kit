@@ -1,0 +1,6 @@
+# Builds and audits the release files.
+--only-binary :all:
+build==1.6.1
+pip-audit==2.10.1
+setuptools==84.2.1
+wheel==0.48.0

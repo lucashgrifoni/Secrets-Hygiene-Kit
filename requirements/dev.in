@@ -1,0 +1,19 @@
+# Tests, lints and audits a checkout. The project is installed separately, without its
+# dependencies, and a test compares the requirements in pyproject.toml with these versions.
+--only-binary :all:
+
+# Requirements and dev extra of pyproject.toml.
+build
+pydantic
+pytest
+PyYAML
+ruff
+typer
+
+# Build backend of the project.
+setuptools
+wheel
+
+# CI tools.
+bandit==1.9.4
+pip-audit==2.10.1

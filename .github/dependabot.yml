@@ -19,6 +19,8 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: pip
     directory: /
+    # The next entry updates these files. This one would rewrite them for a single platform.
+    exclude-paths: ["requirements/**"]
     schedule:
       interval: weekly
       day: monday
@@ -34,8 +36,11 @@ updates:
       python-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]
-  - package-ecosystem: pip
+  - package-ecosystem: uv
     directory: /requirements
+    # By default, only the packages named in the .in files would move.
+    allow:
+      - dependency-type: all
     schedule:
       interval: weekly
       day: monday
@@ -43,11 +48,11 @@ updates:
       timezone: America/Sao_Paulo
     open-pull-requests-limit: 5
     commit-message:
-      prefix: docs
+      prefix: ci
       include: scope
     cooldown:
       default-days: 7
     groups:
-      documentation-minor-patch:
+      ci-python-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]
