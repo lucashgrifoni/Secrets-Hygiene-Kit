@@ -91,6 +91,9 @@ def test_clean_report_and_unknown_rule(tmp_path):
     clean = tmp_path / "clean.json"
     clean.write_text("[]", encoding="utf-8")
     assert load_reports([clean], report_format="betterleaks").findings == []
+    report = write_report(tmp_path)
+    report.write_text("\n" + report.read_text(encoding="utf-8"), encoding="utf-8")
+    assert len(load_reports([report], report_format="betterleaks").findings) == 1
     catalog = load_catalog()
     assert catalog.classify("betterleaks", "unknown-rule").mapping == "fallback"
 
@@ -101,7 +104,7 @@ def test_unverified_1x_report_needs_explicit_format_for_identity(tmp_path):
     assert load_reports([path], report_format="betterleaks").findings[0].scanner == "betterleaks"
 
 
-def test_v2_envelope_is_rejected_instead_of_claiming_compatibility(tmp_path):
+def test_v2_envelope_without_a_completed_scan_is_rejected(tmp_path):
     path = tmp_path / "v2.json"
     path.write_text('{"schema_version":"1","findings":[],"scan":{}}', encoding="utf-8")
     result = runner.invoke(

@@ -28,3 +28,4 @@ coverage
 .ruff_cache
 .tmp
 melhorias
+tests/.local

@@ -95,7 +95,7 @@ detectors:
       secret_type: generic-api-key
       severity: low
 
-  # Betterleaks 1.x retains these identifiers; distinct scanner/waiver scope.
+  # Betterleaks 1.x and 2.x retain these identifiers; distinct scanner/waiver scope.
   betterleaks: *gitleaks_rules
 
   # trufflehog DetectorName values.
