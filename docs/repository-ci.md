@@ -70,9 +70,9 @@ requires that job to succeed.
 
 Actions are pinned to full commit SHAs. Gitleaks 8.30.1, Trivy 0.75.0 and
 actionlint 1.7.12 archives are checked against their recorded SHA-256 before
-execution. Semgrep 1.179.0, zizmor 1.30.1, pip-audit 2.10.1 and MkDocs 1.6.1 are
-pinned Python tools. Semgrep's registry rules and vulnerability databases are
-fetched at run time and can change; each run preserves its reports.
+execution. Semgrep is pinned to 1.179.0; the versions of zizmor, pip-audit and
+MkDocs are in `requirements/`. Semgrep's registry rules and vulnerability
+databases are fetched at run time and can change; each run preserves its reports.
 
 CI installs Python packages from the files in `requirements/`. They record the
 version and SHA-256 of every package, including indirect dependencies, and pip
@@ -82,7 +82,8 @@ locked:
 
 - Semgrep has a fixed version, but its dependencies do not. Semgrep 1.190.0 still
   requires `mcp` 1.29.0 and `wcmatch` 8, which have published advisories and no fix
-  that it accepts. Dependency review would reject a lock file with them.
+  that it accepts. A lock file would record those versions, and this repository keeps
+  no exception for known vulnerabilities.
 - The clean installation checks download build and runtime dependencies, as a user's
   installation does.
 - The composite Action does the same in the workflows that call it.
