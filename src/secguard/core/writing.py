@@ -21,7 +21,6 @@ import re
 import secrets
 import stat
 from contextlib import suppress
-from functools import partial
 from pathlib import Path
 from typing import IO
 
@@ -35,7 +34,18 @@ class UnsafeWriteError(Exception):
     """Raised for a linked, unusable, or conflicting output destination."""
 
 
-def _open_temporary(path: Path, *, private: bool) -> IO[str]:
+def _open_file(path: Path, *, new: bool = False) -> IO[str]:
+    """Open a file for writing and keep its content, which mode "w" would drop.
+
+    A file that this creates is private to the account that runs secguard.
+    """
+    # O_CREAT is there for existing files too: with it, Linux can refuse one that another
+    # account left in a shared directory such as /tmp.
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if new else 0)
+    return os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8", newline="\n")
+
+
+def _open_temporary(path: Path, *, private: bool) -> tuple[Path, IO[str]]:
     """Create an exclusive file beside the destination.
 
     A file that is not private follows the umask or the access list of its directory,
@@ -45,8 +55,9 @@ def _open_temporary(path: Path, *, private: bool) -> IO[str]:
     # Windows accepts directories of up to 247 characters and files of up to 259, so a
     # name of 11 characters fits in every directory that can hold the export.
     name = path.parent / f".sg-{secrets.randbits(28):07x}"
-    create = partial(os.open, mode=0o600 if private else 0o666)
-    return open(name, "x", encoding="utf-8", newline="\n", opener=create)
+    if private:
+        return name, _open_file(name, new=True)
+    return name, name.open("x", encoding="utf-8", newline="\n")
 
 
 def _windows_access(path: Path) -> bytes:
@@ -95,16 +106,15 @@ def _stage_output(path: Path, content: str) -> Path | None:
     if exists:
         # Replacing a file needs no write permission on it, and os.access does not see
         # access lists or other programs on Windows.
-        _open_in_place(path).close()
+        _open_file(path).close()
     path.parent.mkdir(parents=True, exist_ok=True)
     assert_output_paths([path], [])
     try:
-        stream = _open_temporary(path, private=exists)
+        temporary, stream = _open_temporary(path, private=exists)
     except OSError as exc:
         if exists and exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
             return None
         raise
-    temporary = Path(stream.name)
     try:
         with stream:
             # Checked while the file is empty: more people could read the content there.
@@ -122,20 +132,9 @@ def _stage_output(path: Path, content: str) -> Path | None:
     return None
 
 
-def _open_in_place(path: Path) -> IO[str]:
-    """Open a file for writing and keep its content, which mode "w" would drop."""
-
-    def keep_content(name: str, flags: int) -> int:
-        # O_CREAT stays, so that Linux can refuse a file that another account left in a
-        # shared directory such as /tmp.
-        return os.open(name, flags & ~os.O_TRUNC, 0o666)
-
-    return open(path, "w", encoding="utf-8", newline="\n", opener=keep_content)
-
-
 def _write_in_place(path: Path, content: str) -> None:
     """Write a file, unless the path leads to one with another name."""
-    with _open_in_place(path) as stream:
+    with _open_file(path) as stream:
         opened = os.fstat(stream.fileno())
         if opened.st_nlink > 1 or not os.path.samestat(opened, path.lstat()):
             raise UnsafeWriteError(f"refusing to write through a link: {path.as_posix()}")
@@ -168,6 +167,7 @@ def _publish(path: Path, content: str, temporary: Path | None) -> None:
         except OSError as exc:
             if exc.errno not in _CANNOT_MOVE:
                 raise
+        path.touch()  # like any new file, it follows the umask or its directory
     _write_in_place(path, content)
 
 

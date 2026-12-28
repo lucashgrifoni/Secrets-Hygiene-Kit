@@ -81,10 +81,17 @@ def test_interrupted_publication_invalidates_old_marker_and_keeps_files_whole(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows keeps no permission bits")
+@pytest.mark.parametrize("renames", [True, False])
 @pytest.mark.parametrize(("umask", "expected"), [(0o022, 0o644), (0o077, 0o600)])
-def test_a_new_export_follows_the_umask(tmp_path, umask, expected):
-    """The temporary file is private, but another account may have to read the export."""
+def test_a_new_export_follows_the_umask(tmp_path, monkeypatch, umask, expected, renames):
+    """secguard also creates private files, but another account may have to read the export."""
     export, marker = tmp_path / "report.json", tmp_path / "manifest"
+    if not renames:
+
+        def refuse(*_):
+            raise OSError(errno.EPERM, "refused")
+
+        monkeypatch.setattr(writing.os, "replace", refuse)
     previous = os.umask(umask)
     try:
         writing.write_outputs([(export, "{}")], manifest=marker)
@@ -360,9 +367,9 @@ def test_a_windows_directory_that_refuses_new_files_gets_its_set(tmp_path, monke
 
 def _write_and_update_a_set(directory: Path) -> None:
     export, marker = directory / "report.json", directory / "manifest"
-    for content in ("old", "new"):
+    for content in ("old\n", "new\n"):
         writing.write_outputs([(export, content)], manifest=marker)
-        assert export.read_text() == content
+        assert export.read_bytes() == content.encode()
         assert writing.verify_output_manifest(marker)["complete"] is True
     leftovers = [path.stat().st_size for path in directory.glob(".sg-*")]
     assert leftovers == [0] * 4, "one for each file written, without its content"
@@ -413,7 +420,7 @@ def test_a_temporary_file_that_stays_does_not_fail_the_run(tmp_path, monkeypatch
 def test_two_identical_runs_at_once_leave_one_copy_in_place(tmp_path):
     export = tmp_path / "report.json"
     export.write_text("a longer previous report")
-    runs = [writing._open_in_place(export) for _ in range(2)]
+    runs = [writing._open_file(export) for _ in range(2)]
     assert export.read_text() == "a longer previous report", "opening keeps the content"
     for stream in runs:
         stream.truncate(0)
