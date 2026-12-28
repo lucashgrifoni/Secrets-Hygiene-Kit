@@ -20,9 +20,15 @@ import os
 import re
 import secrets
 import stat
-import tempfile
+from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from typing import IO
+
+# How a system refuses to rename or delete a file: it is mounted into a container, open in
+# another program on Windows, in a directory that allows neither, or (EINVAL) a named data
+# stream of a Windows file.
+_CANNOT_MOVE = {errno.EBUSY, errno.EACCES, errno.EPERM, errno.EINVAL}
 
 
 class UnsafeWriteError(Exception):
@@ -30,32 +36,29 @@ class UnsafeWriteError(Exception):
 
 
 def _open_temporary(path: Path, *, private: bool) -> IO[str]:
-    """Create an exclusive file beside the destination."""
-    if private:
-        return tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            newline="\n",
-            dir=path.parent,
-            prefix=".secguard-",
-            suffix=".tmp",
-            delete=False,
-        )
-    # Like any new file, it follows the umask or the access list of its directory.
-    name = path.parent / f".secguard-{secrets.token_hex(8)}.tmp"
-    return name.open("x", encoding="utf-8", newline="\n")
+    """Create an exclusive file beside the destination.
+
+    A file that is not private follows the umask or the access list of its directory,
+    like any new file. ``tempfile`` is not used because Python 3.12 on Windows retries
+    without end in a directory that refuses new files.
+    """
+    # Windows accepts directories of up to 247 characters and files of up to 259, so a
+    # name of 11 characters fits in every directory that can hold the export.
+    name = path.parent / f".sg-{secrets.randbits(28):07x}"
+    create = partial(os.open, mode=0o600 if private else 0o666)
+    return open(name, "x", encoding="utf-8", newline="\n", opener=create)
 
 
 def _windows_access(path: Path) -> bytes:
-    """Return the owner, group and access control list of a file on Windows."""
+    """Return the owner, group, access control list and integrity label on Windows."""
     import ctypes
 
     read = ctypes.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
-    owner_group_and_list = 1 | 2 | 4  # *_SECURITY_INFORMATION
+    rules = 1 | 2 | 4 | 16  # *_SECURITY_INFORMATION, in the order above
     size = ctypes.c_ulong()
-    read(str(path), owner_group_and_list, None, 0, ctypes.byref(size))
+    read(str(path), rules, None, 0, ctypes.byref(size))
     descriptor = ctypes.create_string_buffer(size.value)
-    if not read(str(path), owner_group_and_list, descriptor, size, ctypes.byref(size)):
+    if not read(str(path), rules, descriptor, size, ctypes.byref(size)):
         raise ctypes.WinError(ctypes.get_last_error())
     return descriptor.raw
 
@@ -89,9 +92,10 @@ def _stage_output(path: Path, content: str) -> Path | None:
     """
     assert_output_paths([path], [])
     exists = _stat_if_present(path) is not None
-    if exists and not os.access(path, os.W_OK):
-        # Replacing a file needs no write permission on it.
-        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+    if exists:
+        # Replacing a file needs no write permission on it, and os.access does not see
+        # access lists or other programs on Windows.
+        _open_in_place(path).close()
     path.parent.mkdir(parents=True, exist_ok=True)
     assert_output_paths([path], [])
     try:
@@ -103,28 +107,56 @@ def _stage_output(path: Path, content: str) -> Path | None:
     temporary = Path(stream.name)
     try:
         with stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if not exists or _replacement_keeps_access(path, temporary):
+            # Checked while the file is empty: more people could read the content there.
+            replaces = not exists or _replacement_keeps_access(path, temporary)
+            if replaces:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+        if replaces:
             return temporary
     except BaseException:
-        temporary.unlink(missing_ok=True)
+        _discard(temporary)
         raise
-    temporary.unlink()
+    _discard(temporary)
     return None
 
 
+def _open_in_place(path: Path) -> IO[str]:
+    """Open a file for writing and keep its content, which mode "w" would drop."""
+
+    def keep_content(name: str, flags: int) -> int:
+        # O_CREAT stays, so that Linux can refuse a file that another account left in a
+        # shared directory such as /tmp.
+        return os.open(name, flags & ~os.O_TRUNC, 0o666)
+
+    return open(path, "w", encoding="utf-8", newline="\n", opener=keep_content)
+
+
 def _write_in_place(path: Path, content: str) -> None:
-    """Write an existing file, unless the path leads to a file with another name."""
-    # Append mode keeps the content until the check, and lets the system refuse a file
-    # that another account left in a shared directory such as /tmp.
-    with path.open("a", encoding="utf-8", newline="\n") as stream:
+    """Write a file, unless the path leads to one with another name."""
+    with _open_in_place(path) as stream:
         opened = os.fstat(stream.fileno())
         if opened.st_nlink > 1 or not os.path.samestat(opened, path.lstat()):
             raise UnsafeWriteError(f"refusing to write through a link: {path.as_posix()}")
         stream.truncate(0)
         stream.write(content)
+
+
+def _remove(path: Path) -> None:
+    """Delete a file, or empty it when it cannot be deleted."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        if exc.errno not in _CANNOT_MOVE:
+            raise
+        _write_in_place(path, "")
+
+
+def _discard(temporary: Path) -> None:
+    """Delete a temporary file. One that stays does not change the result of the run."""
+    with suppress(OSError):
+        _remove(temporary)
 
 
 def _publish(path: Path, content: str, temporary: Path | None) -> None:
@@ -134,8 +166,7 @@ def _publish(path: Path, content: str, temporary: Path | None) -> None:
             os.replace(temporary, path)
             return
         except OSError as exc:
-            # A file mounted into a container, or open in another program on Windows.
-            if exc.errno not in {errno.EBUSY, errno.EACCES} or not path.exists():
+            if exc.errno not in _CANNOT_MOVE:
                 raise
     _write_in_place(path, content)
 
@@ -184,14 +215,14 @@ def write_outputs(
             if replacement is None:  # it keeps its own access rules
                 _write_in_place(manifest, "")
             else:
-                manifest.unlink(missing_ok=True)
+                _remove(manifest)
         for path, content, temporary in staged:
             assert_output_paths([path], [])
             _publish(path, content, temporary)
     finally:
         for _, _, temporary in staged:
             if temporary is not None:
-                temporary.unlink(missing_ok=True)
+                _discard(temporary)
 
 
 def verify_output_manifest(path: Path) -> dict:

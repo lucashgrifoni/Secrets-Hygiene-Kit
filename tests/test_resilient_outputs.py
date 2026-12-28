@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import errno
 import io
 import json
@@ -10,6 +11,8 @@ import stat
 import struct
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -49,7 +52,7 @@ def test_failed_staging_does_not_change_any_previous_artifact_or_marker(tmp_path
     with pytest.raises(OSError):
         writing.write_outputs([(first, "new one"), (second, "new two")], manifest=marker)
     assert {path: path.read_bytes() for path in before} == before
-    assert not list(tmp_path.glob(".secguard-*.tmp"))
+    assert not list(tmp_path.glob(".sg-*"))
 
 
 @pytest.mark.parametrize("error", [PermissionError("destination busy"), KeyboardInterrupt()])
@@ -71,7 +74,7 @@ def test_interrupted_publication_invalidates_old_marker_and_keeps_files_whole(
     assert first.read_text() == "new one"
     assert second.read_text() == "old two"
     assert not marker.exists()
-    assert not list(tmp_path.glob(".secguard-*.tmp"))
+    assert not list(tmp_path.glob(".sg-*"))
     monkeypatch.setattr(writing.os, "replace", replace)
     writing.write_outputs([(first, "new one"), (second, "new two")], manifest=marker)
     assert writing.verify_output_manifest(marker)["complete"] is True
@@ -161,23 +164,44 @@ def test_a_file_keeps_its_own_access_list(tmp_path, role):
     assert os.getxattr(export, name) == before
 
 
+def _icacls(path: Path, *options: str) -> bytes:
+    return subprocess.run(["icacls", str(path), *options], check=True, capture_output=True).stdout
+
+
+# Identifiers work in any language: file owner, SYSTEM and Administrators.
+OWNER_ONLY = "/inheritance:r /grant:r *S-1-3-4:F /remove:g *S-1-5-18 *S-1-5-32-544"
+
+
 @pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
+@pytest.mark.parametrize("rules", [OWNER_ONLY, "/setintegritylevel L"])
 @pytest.mark.parametrize("role", ["export", "marker"])
-def test_a_file_restricted_to_its_owner_stays_restricted(tmp_path, role):
-    export = tmp_path / "report.json"
+def test_a_file_keeps_its_own_windows_access_rules(tmp_path, role, rules):
+    export, other = tmp_path / "reports" / "report.json", tmp_path / "reports" / "other"
+    export.parent.mkdir()
+    _icacls(export.parent, "/reset")  # the folders of pytest have an unusual access list
+    for path in (export, other):
+        path.write_text("old")
+    assert writing._access(export) == writing._access(other), "it would be replaced"
+    given_by_directory = _icacls(export)
+    _icacls(export, *rules.split())
+    own_rules = _icacls(export)
+    assert own_rules != given_by_directory
+    _update(export, role)
+    assert _icacls(export) == own_rules
+
+
+def test_a_file_that_would_be_open_to_others_never_gets_the_content(tmp_path, monkeypatch):
+    """The new file follows its directory, where more people may read than in the export."""
+    export, sizes = tmp_path / "report.json", []
     export.write_text("old")
 
-    def icacls(*options: str) -> bytes:
-        command = ["icacls", str(export), *options]
-        return subprocess.run(command, check=True, capture_output=True).stdout
+    def refuse(_, temporary):
+        sizes.append(temporary.stat().st_size)
+        return False
 
-    given_by_directory = icacls()
-    # Identifiers work in any language: file owner, SYSTEM and Administrators.
-    icacls("/inheritance:r", "/grant:r", "*S-1-3-4:F", "/remove:g", "*S-1-5-18", "*S-1-5-32-544")
-    restricted = icacls()
-    assert restricted != given_by_directory
-    _update(export, role)
-    assert icacls() == restricted
+    monkeypatch.setattr(writing, "_replacement_keeps_access", refuse)
+    writing.write_outputs([(export, "new")])
+    assert (export.read_text(), sizes) == ("new", [0])
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no owner and group ids")
@@ -270,13 +294,15 @@ def test_a_set_in_a_directory_that_refuses_new_files_is_updated(tmp_path):
         directory.chmod(0o755)
 
 
-def test_an_export_that_another_program_has_open_is_updated(tmp_path):
-    export = tmp_path / "report.json"
-    export.write_text("old")
-    with export.open():
-        writing.write_outputs([(export, "new")])
+@pytest.mark.parametrize("opened", ["report.json", "manifest"])
+def test_a_file_that_another_program_has_open_is_updated(tmp_path, opened):
+    export, marker = tmp_path / "report.json", tmp_path / "manifest"
+    writing.write_outputs([(export, "old")], manifest=marker)
+    with (tmp_path / opened).open():
+        writing.write_outputs([(export, "new")], manifest=marker)
     assert export.read_text() == "new"
-    assert not list(tmp_path.glob(".secguard-*.tmp"))
+    assert writing.verify_output_manifest(marker)["complete"] is True
+    assert not list(tmp_path.glob(".sg-*"))
 
 
 @pytest.mark.parametrize("refused", ["replace", "chmod"])
@@ -291,25 +317,175 @@ def test_an_export_that_cannot_be_replaced_is_written_in_place(tmp_path, monkeyp
     monkeypatch.setattr(writing.os if refused == "replace" else Path, refused, refuse)
     writing.write_outputs([(export, "new")])
     assert export.read_text() == "new"
-    assert not list(tmp_path.glob(".secguard-*.tmp"))
+    assert not list(tmp_path.glob(".sg-*"))
+
+
+@contextmanager
+def _rights_of_everyone(directory: Path, *rights: str) -> Iterator[None]:
+    """Give these Windows rights to everyone, and none to anybody else."""
+
+    everyone = [f"*S-1-1-0:{right}" for right in rights]
+    others = ["*S-1-3-4", "*S-1-5-18", "*S-1-5-32-544"]  # file owner, SYSTEM, Administrators
+    _icacls(directory, "/inheritance:r", "/grant:r", *everyone, "/remove:g", *others)
+    try:
+        yield
+    finally:
+        _icacls(directory, "/reset", "/T")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
+def test_a_windows_directory_that_refuses_new_files_gets_its_set(tmp_path, monkeypatch):
+    directory = tmp_path / "reports"
+    export, marker = directory / "report.json", directory / "manifest"
+    writing.write_outputs([(export, "old")], manifest=marker)
+    os_open, refused = os.open, []
+
+    def count_refusals(file, *options, **more):
+        try:
+            return os_open(file, *options, **more)
+        except PermissionError:
+            refused.append(file)
+            assert len(refused) <= 2, "tempfile in Python 3.12 retries without end"
+            raise
+
+    monkeypatch.setattr(os, "open", count_refusals)
+    # The directory can be read; files that are already there can be read, changed and deleted.
+    with _rights_of_everyone(directory, "(RX)", "(OI)(IO)(M)"):
+        writing.write_outputs([(export, "new")], manifest=marker)
+        assert export.read_text() == "new"
+        assert writing.verify_output_manifest(marker)["complete"] is True
+        with pytest.raises(PermissionError):
+            (directory / "another.json").write_text("new")
+
+
+def _write_and_update_a_set(directory: Path) -> None:
+    export, marker = directory / "report.json", directory / "manifest"
+    for content in ("old", "new"):
+        writing.write_outputs([(export, content)], manifest=marker)
+        assert export.read_text() == content
+        assert writing.verify_output_manifest(marker)["complete"] is True
+    leftovers = [path.stat().st_size for path in directory.glob(".sg-*")]
+    assert leftovers == [0] * 4, "one for each file written, without its content"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
+def test_a_directory_that_refuses_to_rename_and_delete_files_gets_its_set(tmp_path):
+    directory = tmp_path / "evidence"
+    directory.mkdir()
+    # Files can be added, read and changed here, but not renamed or deleted.
+    with _rights_of_everyone(directory, "(OI)(CI)(RX,W)"):
+        _write_and_update_a_set(directory)
+        with pytest.raises(PermissionError):
+            (directory / "report.json").unlink()
+
+
+@pytest.mark.parametrize("code", [errno.EPERM, errno.EBUSY])
+def test_files_that_cannot_be_renamed_or_deleted_are_written_in_place(tmp_path, monkeypatch, code):
+    """Linux refuses both in an append-only directory and for a file mounted into a container."""
+
+    def refuse(*_args, **_options):
+        raise OSError(code, "refused")
+
+    monkeypatch.setattr(writing.os, "replace", refuse)
+    monkeypatch.setattr(Path, "unlink", refuse)
+    _write_and_update_a_set(tmp_path)
+
+
+def test_a_temporary_file_that_stays_does_not_fail_the_run(tmp_path, monkeypatch):
+    """On Windows, another program can hold it so that it is not even emptied."""
+    export, marker = tmp_path / "report.json", tmp_path / "manifest"
+    write_in_place = writing._write_in_place
+
+    def refuse(*_args, **_options):
+        raise PermissionError(errno.EACCES, "held by another program")
+
+    def refuse_temporary(path, content):
+        (refuse if path.name.startswith(".sg-") else write_in_place)(path, content)
+
+    monkeypatch.setattr(writing.os, "replace", refuse)
+    monkeypatch.setattr(Path, "unlink", refuse)
+    monkeypatch.setattr(writing, "_write_in_place", refuse_temporary)
+    writing.write_outputs([(export, "new")], manifest=marker)
+    assert export.read_text() == "new"
+    assert writing.verify_output_manifest(marker)["complete"] is True
+
+
+def test_two_identical_runs_at_once_leave_one_copy_in_place(tmp_path):
+    export = tmp_path / "report.json"
+    export.write_text("a longer previous report")
+    runs = [writing._open_in_place(export) for _ in range(2)]
+    assert export.read_text() == "a longer previous report", "opening keeps the content"
+    for stream in runs:
+        stream.truncate(0)
+    for stream in runs:
+        with stream:
+            stream.write("new")
+    assert export.read_text() == "new"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs named data streams")
+def test_a_named_data_stream_is_still_accepted(tmp_path):
+    export = tmp_path / "report.json"
+    export.write_text("main content")
+    stream = tmp_path / "report.json:notes"
+    for content in ("old", "new"):
+        writing.write_outputs([(stream, content)])
+        assert (stream.read_text(), export.read_text()) == (content, "main content")
+    assert [path.name for path in tmp_path.iterdir()] == ["report.json"]
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_an_export_at_the_path_limit_is_written(tmp_path, exists):
+    """On Windows this is also the longest directory path that the system accepts."""
+    longest = (260 if os.name == "nt" else os.pathconf(tmp_path, "PC_PATH_MAX")) - 1
+    folder, length = tmp_path, longest - len("/report.json")
+    while (room := length - len(str(folder))) > 1:
+        folder /= "d" * min(200, room - 1)
+    folder.mkdir(parents=True, exist_ok=True)
+    export, marker = folder / "report.json", folder / "marker.json"
+    if exists:
+        export.write_text("old")
+        marker.write_text("old marker")
+    writing.write_outputs([(export, "new")], manifest=marker)
+    assert export.read_text() == "new"
+    assert writing.verify_output_manifest(marker)["complete"] is True
+    assert {path.name for path in folder.iterdir()} == {"report.json", "marker.json"}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
+def test_a_file_that_its_directory_protects_is_not_replaced(tmp_path):
+    export = tmp_path / "reports" / "report.json"
+    writing.write_outputs([(export, "kept")])
+    # Files can be added and deleted here, so a replacement would work, but not changed.
+    with _rights_of_everyone(export.parent, "(RX,WD,AD,DC)", "(OI)(IO)(R,WA)"):
+        with pytest.raises(PermissionError):
+            writing.write_outputs([(export, "new")])
+        assert [path.name for path in export.parent.iterdir()] == ["report.json"]
+    assert export.read_text() == "kept"
 
 
 @pytest.mark.skipif(
     hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write to a read-only file"
 )
-def test_a_read_only_export_is_refused_and_named_before_any_file_changes(tmp_path):
+@pytest.mark.parametrize("protection", ["mode", "access list"])
+def test_a_protected_export_is_refused_and_named_before_any_file_changes(tmp_path, protection):
     raw, first, kept = [tmp_path / name for name in ("raw.json", "first.json", "kept.sarif")]
     raw.write_text("[]")
     first.write_text("old one")
     kept.write_text("kept")
-    kept.chmod(0o444)
+    if protection == "mode":
+        kept.chmod(0o444)
+    elif os.name == "nt":
+        _icacls(kept, "/deny", "*S-1-1-0:(WD,AD)")
+    else:
+        pytest.skip("needs Windows access control lists")
     result = CliRunner().invoke(
         app, ["scan", "check", "-i", str(raw), "--json", str(first), "--sarif", str(kept)]
     )
     assert result.exit_code == 2, result.output
     assert (first.read_text(), kept.read_text()) == ("old one", "kept")
     assert "kept.sarif" in result.output
-    assert not list(tmp_path.glob(".secguard-*.tmp"))
+    assert not list(tmp_path.glob(".sg-*"))
 
 
 @pytest.mark.parametrize("gate", ["PASS", "BLOCK"])
@@ -404,10 +580,11 @@ def test_real_partial_write_failure_never_truncates_the_previous_report(tmp_path
 
     def failing_open(file, mode="r", *args, **kwargs):
         stream = original(file, mode, *args, **kwargs)
-        return FailingWriter(stream) if "w" in mode else stream
+        return FailingWriter(stream) if set(mode) & set("wx") else stream
 
     monkeypatch.setattr(io, "open", failing_open)
+    monkeypatch.setattr(builtins, "open", failing_open)
     result = CliRunner().invoke(app, ["scan", "normalize", "-i", str(raw), "-o", str(destination)])
     assert result.exit_code == 2
     assert destination.read_bytes() == b"previous complete report"
-    assert not list(tmp_path.glob(".secguard-*.tmp"))
+    assert not list(tmp_path.glob(".sg-*"))
