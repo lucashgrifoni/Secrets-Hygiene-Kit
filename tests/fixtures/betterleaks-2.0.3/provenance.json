@@ -1,0 +1,167 @@
+{
+  "archive_sha256": "16a54819cfa171e42f71ff2814ae88c4bd6d29761b53d2c62b0d0b50f059b2f6",
+  "binary_sha256": "9eb36b93bae80b4b8da45aae107b036837a08e8f2cf2ca9cca517ebb82fdeaf1",
+  "captured_at": "2026-12-28T16:23:19.585922+00:00",
+  "cases": {
+    "clean.json": {
+      "argv": [
+        "betterleaks",
+        "fs",
+        "sample.env",
+        "--redact",
+        "--exit-code",
+        "0",
+        "--no-banner",
+        "--no-color",
+        "--output",
+        "../clean.json"
+      ],
+      "exit_code": 0,
+      "finding_count": 0,
+      "fixture_sha256": "bc723e871177478cf646ccaab951be91edd6b6938b3b3603290f43d89a731448",
+      "input_sha256": "8893a1472e177dcbf1c1d4462a24d4b4e92f801d59c5b0eaa63fef893362ed8e",
+      "kind": "captured-producer-output-with-redaction-canaries",
+      "raw_sha256": "bc723e871177478cf646ccaab951be91edd6b6938b3b3603290f43d89a731448",
+      "state": "complete",
+      "validation_enabled": false
+    },
+    "clean.jsonl": {
+      "argv": [
+        "betterleaks",
+        "fs",
+        "sample.env",
+        "--redact",
+        "--exit-code",
+        "0",
+        "--no-banner",
+        "--no-color",
+        "--output",
+        "../clean.jsonl"
+      ],
+      "exit_code": 0,
+      "finding_count": 0,
+      "fixture_sha256": "d0dce0d10d0e5347c5b77ea3c1205606c548aa336f12593bbe3649a2d43ad31e",
+      "input_sha256": "8893a1472e177dcbf1c1d4462a24d4b4e92f801d59c5b0eaa63fef893362ed8e",
+      "kind": "captured-producer-output-with-redaction-canaries",
+      "raw_sha256": "d0dce0d10d0e5347c5b77ea3c1205606c548aa336f12593bbe3649a2d43ad31e",
+      "state": "complete",
+      "validation_enabled": false
+    },
+    "failed.json": {
+      "argv": [
+        "betterleaks",
+        "fs",
+        "missing.env",
+        "--redact",
+        "--exit-code",
+        "0",
+        "--no-banner",
+        "--no-color",
+        "--output",
+        "../failed.json"
+      ],
+      "exit_code": 1,
+      "finding_count": 0,
+      "fixture_sha256": "f8fcd51d3f454c528192ac73361e1d6acbe9869c02f3d1849b78becd566be01d",
+      "input_sha256": "ca7f0813474e16ff3c276bb4788a9db5a295fc07e265a614792f0336508199dd",
+      "kind": "captured-producer-output-with-redaction-canaries",
+      "raw_sha256": "f8fcd51d3f454c528192ac73361e1d6acbe9869c02f3d1849b78becd566be01d",
+      "state": "incomplete",
+      "validation_enabled": false
+    },
+    "file.json": {
+      "argv": [
+        "betterleaks",
+        "fs",
+        "sample.env",
+        "--redact",
+        "--exit-code",
+        "0",
+        "--no-banner",
+        "--no-color",
+        "--output",
+        "../file.json"
+      ],
+      "exit_code": 0,
+      "finding_count": 2,
+      "fixture_sha256": "a843e703f72afbd2e46cb2de5ea5427b63c8aeef68baaa5dfc98c34794b67263",
+      "input_sha256": "ca7f0813474e16ff3c276bb4788a9db5a295fc07e265a614792f0336508199dd",
+      "kind": "captured-producer-output-with-redaction-canaries",
+      "raw_sha256": "99aca9b23f8c9ba9a81a903b536700733a49b78904815e3fb4137521b7275af3",
+      "state": "complete",
+      "validation_enabled": false
+    },
+    "folder.json": {
+      "argv": [
+        "betterleaks",
+        "fs",
+        ".",
+        "--redact",
+        "--exit-code",
+        "0",
+        "--no-banner",
+        "--no-color",
+        "--output",
+        "../folder.json"
+      ],
+      "exit_code": 0,
+      "finding_count": 2,
+      "fixture_sha256": "94d3a5f39df0bb67f3bc0f4342d76ac7213f7241dcedad81f315e03609c1ea06",
+      "input_sha256": "ca7f0813474e16ff3c276bb4788a9db5a295fc07e265a614792f0336508199dd",
+      "kind": "captured-producer-output-with-redaction-canaries",
+      "raw_sha256": "dec3f63b0320d5cd1a2a22f67504a9ae3f0cd6c1091957831ba5ba73403d73f0",
+      "state": "complete",
+      "validation_enabled": false
+    },
+    "history.jsonl": {
+      "argv": [
+        "betterleaks",
+        "git",
+        ".",
+        "--redact",
+        "--exit-code",
+        "0",
+        "--no-banner",
+        "--no-color",
+        "--output",
+        "../history.jsonl"
+      ],
+      "exit_code": 0,
+      "finding_count": 2,
+      "fixture_sha256": "a4ab2557bf4a9e93b5a8a99b2d024cebc39643fdc08150b8882a86cba0d8ac6c",
+      "input_sha256": "ca7f0813474e16ff3c276bb4788a9db5a295fc07e265a614792f0336508199dd",
+      "kind": "captured-producer-output-with-redaction-canaries",
+      "raw_sha256": "0d2b3bd81d34aae5165e4eebdaca38cdb3c3bb69bd19ff0d3f4293049295b277",
+      "state": "complete",
+      "validation_enabled": false
+    },
+    "masked.json": {
+      "argv": [
+        "betterleaks",
+        "fs",
+        "mongo.env",
+        "--redact",
+        "--exit-code",
+        "0",
+        "--no-banner",
+        "--no-color",
+        "--output",
+        "../masked.json"
+      ],
+      "exit_code": 0,
+      "finding_count": 1,
+      "fixture_sha256": "1edc0514c5577b9ff768c1cd945aeb7246a7abf255b148ac06e91c10f02a5c21",
+      "input_sha256": "1154d34dd8d4a8c8414f78243e571d4a12fba58c5fee0a90d2dbb4fa5fef7cad",
+      "kind": "captured-producer-output-with-redaction-canaries",
+      "raw_sha256": "d7555665af90f3f3d747af949a338170671dcc3ce23b142854f6030a37b1632b",
+      "state": "complete",
+      "validation_enabled": false
+    }
+  },
+  "platform": "windows/amd64",
+  "schema": "secguard.betterleaks-fixtures/v1",
+  "scope": "Local synthetic input only; default rule pack; no provider verification",
+  "script_sha256": "e1e7c7a483ceedd1018ad742d35b42386516c43c53f71a7961f35091a56184ee",
+  "source": "https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3",
+  "version": "2.0.3"
+}

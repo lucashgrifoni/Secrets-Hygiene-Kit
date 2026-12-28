@@ -1,0 +1,71 @@
+{
+ "schema_version": "1",
+ "findings": [
+ {
+  "rule_id": "REDACTEDdb-connection-string",
+  "rule_hash": "69cab04adeddaf7c4be87b5297e03f656451c1df122b6c66a4fa8699d613c6b1",
+  "description": "Detected a MongoDB connection string with embedded credentials, potentially exposing direct database access and sensitive application data.",
+  "confidence": "high",
+  "match": {
+   "full": "SECGUARD-BETTERLEAKS-CANARY-full",
+   "value": "SECGUARD-BETTERLEAKS-CANARY-value",
+   "entropy": 5.05,
+   "fingerprint": "SECGUARD-BETTERLEAKS-CANARY-fingerprint",
+   "captures": {
+    "authdb": "REDACTED",
+    "host": "REDACTED",
+    "password": "REDACTED",
+    "username": "REDACTED"
+   }
+  },
+  "attributes": {
+   "resource": "fs.content"
+  },
+  "location": {
+   "path": "REDACTED.env",
+   "start_line": 1,
+   "end_line": 1,
+   "start_column": 4,
+   "end_column": 69
+  }
+ }
+]
+,
+ "scan": {
+  "state": "complete",
+  "source": {
+   "type": "filesystem",
+   "targets": [
+    "mongo.env"
+   ]
+  },
+  "started": "2026-12-28T16:23:19.1135692Z",
+  "finished": "2026-12-28T16:23:19.2107819Z",
+  "betterleaks_version": "2.0.3",
+  "config_hash": "ffcfc54b042bbad8dd2e9022697c6432825590d72229a76c4c337235cd3c7b9e",
+  "bytes_scanned": 70,
+  "num_findings": 1,
+  "confidence_counts": {
+   "high": 1,
+   "medium": 0,
+   "low": 0,
+   "none": 0,
+   "other": 0
+  },
+  "severity_counts": {
+   "high": 0,
+   "medium": 0,
+   "unknown": 0,
+   "none": 1
+  },
+  "status_counts": {
+   "valid": 0,
+   "invalid": 0,
+   "revoked": 0,
+   "needs_validation": 0,
+   "unknown": 0,
+   "error": 0,
+   "none": 1
+  }
+ }
+}

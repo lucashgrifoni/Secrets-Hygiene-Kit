@@ -74,6 +74,8 @@ Reimport recomputes classification and identifiers and preserves the stronger
 imported/catalog severity. It does not prove the report's source is trustworthy.
 Use `--format betterleaks` for Betterleaks 1.x JSON; auto-detection treats its
 ambiguous array as Gitleaks. Normalize it explicitly before combining producers.
+The unreleased candidate detects [Betterleaks 2.x](detector-compatibility.md#betterleaks-2x)
+reports automatically.
 
 ## 4. Export evidence
 

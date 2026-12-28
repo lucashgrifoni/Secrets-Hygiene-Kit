@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Read Betterleaks 2.x JSON and JSON Lines reports with `--format betterleaks`
+  or auto-detection. A report needs a completed scan record that counts the
+  findings present; interrupted, truncated or concatenated reports exit with `2`.
+  So do scans of standard input, containers and remote sources, and reports whose
+  rule, path or commit was masked by `--redact`; with a percentage, such as
+  `--redact=95`, a name in brackets can become a route name and is read.
+  Auto-detection still reads an empty file as TruffleHog output without findings;
+  `--format betterleaks` refuses it. A finding gets the same ID and fingerprint as
+  in a 1.x report read with `--format betterleaks`, unless 1.x kept a `./` typed
+  before a single file. The secret digest in 2.x reports is never read. Tested with
+  reports captured from the official 2.0.3 executable on Windows. Betterleaks 1.x
+  input is unchanged.
+- Accept JSON Lines records whose values contain U+0085, such as a commit author
+  in a TruffleHog report. These valid reports were rejected with exit `2`. Only a
+  line feed now separates records: a file with two or more records separated by
+  another character, which 1.0.0 read, exits with `2`.
 - Stage report exports before publication and replace individual files through
   same-directory temporary files. Add opt-in `--output-manifest` and
   `scan verify-outputs` for checksummed completion evidence. Multi-file rollback

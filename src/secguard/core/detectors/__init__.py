@@ -169,6 +169,8 @@ def detect_format(text: str, *, source: Path | str) -> str:
         return "gitleaks"
     if trufflehog.looks_like_trufflehog(content):
         return "trufflehog"
+    if betterleaks.looks_like_betterleaks_2x(content):
+        return "betterleaks"
 
     raise FindingParseError(
         f"{source}: could not infer the scanner format; "

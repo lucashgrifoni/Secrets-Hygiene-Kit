@@ -47,8 +47,12 @@ def looks_like_trufflehog(content: Any) -> bool:
 
 
 def split_json_lines(text: str) -> list[str]:
-    """Return non-empty lines from a JSON Lines payload."""
-    return [line for line in (raw.strip() for raw in text.splitlines()) if line]
+    """Return non-empty lines from a JSON Lines payload.
+
+    Only a line feed ends a record. ``str.splitlines`` also breaks at U+0085,
+    which Go writes unescaped inside JSON strings.
+    """
+    return [line for line in (raw.strip() for raw in text.split("\n")) if line]
 
 
 def parse_report(text: str, *, source: str, catalog: RuleCatalog) -> FindingDocument:
@@ -79,7 +83,7 @@ def _load_entries(text: str, *, source: str) -> list[Any]:
 def _numbered(text: str) -> list[tuple[int, str]]:
     return [
         (number, line)
-        for number, raw in enumerate(text.splitlines(), start=1)
+        for number, raw in enumerate(text.split("\n"), start=1)
         if (line := raw.strip())
     ]
 
