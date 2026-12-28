@@ -61,15 +61,14 @@ def _windows_access(path: Path) -> bytes:
 
 
 def _access(path: Path) -> tuple[object, ...]:
-    """Return what decides who can open a file, and how many names it has."""
+    """Return what decides who can open a file."""
     information = path.stat()
     details: object = None
     if os.name == "nt":
         details = information.st_file_attributes, _windows_access(path)
     elif hasattr(os, "listxattr"):  # Linux keeps access control lists and labels here
         details = {name: os.getxattr(path, name) for name in os.listxattr(path)}
-    mode = stat.S_IMODE(information.st_mode)
-    return information.st_uid, information.st_gid, mode, information.st_nlink, details
+    return information.st_uid, information.st_gid, stat.S_IMODE(information.st_mode), details
 
 
 def _replacement_keeps_access(path: Path, temporary: Path) -> bool:
@@ -116,6 +115,18 @@ def _stage_output(path: Path, content: str) -> Path | None:
     return None
 
 
+def _write_in_place(path: Path, content: str) -> None:
+    """Write an existing file, unless the path leads to a file with another name."""
+    # Append mode keeps the content until the check, and lets the system refuse a file
+    # that another account left in a shared directory such as /tmp.
+    with path.open("a", encoding="utf-8", newline="\n") as stream:
+        opened = os.fstat(stream.fileno())
+        if opened.st_nlink > 1 or not os.path.samestat(opened, path.lstat()):
+            raise UnsafeWriteError(f"refusing to write through a link: {path.as_posix()}")
+        stream.truncate(0)
+        stream.write(content)
+
+
 def _publish(path: Path, content: str, temporary: Path | None) -> None:
     """Replace the destination, or write it in place when it cannot be replaced."""
     if temporary is not None:
@@ -124,9 +135,9 @@ def _publish(path: Path, content: str, temporary: Path | None) -> None:
             return
         except OSError as exc:
             # A file mounted into a container, or open in another program on Windows.
-            if exc.errno not in {errno.EBUSY, errno.EACCES}:
+            if exc.errno not in {errno.EBUSY, errno.EACCES} or not path.exists():
                 raise
-    path.write_text(content, encoding="utf-8", newline="\n")
+    _write_in_place(path, content)
 
 
 def write_outputs(
@@ -137,9 +148,9 @@ def write_outputs(
     Each replace preserves its old destination on failure. A destination that
     cannot be replaced without changing who can open it is written in place.
     Several files do not form a transaction. A marker from an earlier run is
-    removed before the first file changes, so a partially published set never
-    retains a valid marker. No concurrent writer or power-loss/directory-durability
-    guarantee is made.
+    removed or emptied before the first file changes, so a partially published set
+    never retains a valid marker. No concurrent writer or power-loss/directory-
+    durability guarantee is made.
     """
     destinations = [path for path, _ in outputs]
     assert_output_paths([*destinations, *([manifest] if manifest is not None else [])], [])
@@ -169,7 +180,11 @@ def write_outputs(
         # invalidating a previous completion marker or publishing anything.
         assert_output_paths([path for path, _, _ in staged], [])
         if manifest is not None:
-            manifest.unlink(missing_ok=True)
+            _, _, replacement = staged[-1]
+            if replacement is None:  # it keeps its own access rules
+                _write_in_place(manifest, "")
+            else:
+                manifest.unlink(missing_ok=True)
         for path, content, temporary in staged:
             assert_output_paths([path], [])
             _publish(path, content, temporary)

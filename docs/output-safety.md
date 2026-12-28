@@ -10,12 +10,15 @@ replacement preserves the previous file.
 A new export gets the permissions of any new file in its directory, from the umask
 or from an inherited access control list. An existing export is replaced only when
 nobody gains or loses access: the new file must have the same owner, group,
-permission bits, access control list and number of hard links and, on Linux, the
-same extended attributes. In the other cases secguard writes the existing file in
-place, as 1.0.0 does. It also does so when the directory refuses new files, for a
-single file mounted into a container, and for a file that another program has open
-on Windows. An interruption while writing in place can leave an incomplete file,
-which the completion marker below detects.
+permission bits and access control list and, on Linux, the same extended
+attributes. In the other cases secguard writes the existing file in place, as 1.0.0
+does. It also does so when the directory refuses new files, for a single file
+mounted into a container, and for a file that another program has open on Windows.
+An interruption while writing in place can leave an incomplete file, which the
+completion marker below detects.
+
+Other hard links to a replaced export keep the previous content. secguard refuses
+with `2` to write in place through a link.
 
 A write-protected file is refused with `2` before any export changes. On macOS,
 secguard does not compare access control lists: a list set on the export itself is
@@ -40,9 +43,10 @@ UTF-8 byte count and SHA-256 digest. It requires at least one file export and
 cannot collide with inputs, policies or any export.
 
 An existing marker remains valid if rendering or staging fails without changing
-artifacts. It is removed before the first artifact changes, and the new marker is
-created last, so its directory must allow new files. A missing marker, missing
-artifact or changed digest means the selected set cannot be accepted as complete.
+artifacts. Before the first artifact changes it is removed, or emptied when it has to
+be written in place, and the new marker is published last. A missing or empty
+marker, missing artifact or changed digest means the selected set cannot be accepted
+as complete.
 Verification exits `0` for a complete set, including a preserved `BLOCK`; it exits
 `2` for invalid, missing or changed content. This command checks file integrity, not policy acceptance,
 provenance, authenticity or scanner coverage. Keep the check's original exit

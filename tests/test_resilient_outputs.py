@@ -101,6 +101,16 @@ def test_a_replaced_export_keeps_its_permission_bits(tmp_path):
     assert stat.S_IMODE(export.stat().st_mode) == 0o664
 
 
+def _update(path: Path, role: str) -> None:
+    """Write over an existing file as an export or as a completion marker."""
+    if role == "export":
+        writing.write_outputs([(path, "new")])
+        assert path.read_text() == "new"
+    else:
+        writing.write_outputs([(path.with_name("data.json"), "new")], manifest=path)
+        assert writing.verify_output_manifest(path)["complete"] is True
+
+
 def _access_list(*entries: tuple[int, int, int]) -> bytes:
     """Encode a POSIX access control list as Linux stores it: tag, permissions, id."""
     return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
@@ -133,7 +143,8 @@ def test_a_new_export_follows_the_access_list_of_its_directory(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="needs Linux access control lists")
-def test_an_export_keeps_its_own_access_list(tmp_path):
+@pytest.mark.parametrize("role", ["export", "marker"])
+def test_a_file_keeps_its_own_access_list(tmp_path, role):
     export, name = tmp_path / "report.json", "system.posix_acl_access"
     export.write_text("old")
     _set_access_list(
@@ -146,13 +157,13 @@ def test_an_export_keeps_its_own_access_list(tmp_path):
         (OTHER, 0, NOBODY),
     )
     before = os.getxattr(export, name)
-    writing.write_outputs([(export, "new")])
-    assert export.read_text() == "new"
+    _update(export, role)
     assert os.getxattr(export, name) == before
 
 
 @pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
-def test_an_export_restricted_to_its_owner_stays_restricted(tmp_path):
+@pytest.mark.parametrize("role", ["export", "marker"])
+def test_a_file_restricted_to_its_owner_stays_restricted(tmp_path, role):
     export = tmp_path / "report.json"
     export.write_text("old")
 
@@ -165,13 +176,13 @@ def test_an_export_restricted_to_its_owner_stays_restricted(tmp_path):
     icacls("/inheritance:r", "/grant:r", "*S-1-3-4:F", "/remove:g", "*S-1-5-18", "*S-1-5-32-544")
     restricted = icacls()
     assert restricted != given_by_directory
-    writing.write_outputs([(export, "new")])
-    assert export.read_text() == "new"
+    _update(export, role)
     assert icacls() == restricted
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no owner and group ids")
-def test_an_export_keeps_its_owner_and_group(tmp_path):
+@pytest.mark.parametrize("role", ["export", "marker"])
+def test_a_file_keeps_its_owner_and_group(tmp_path, role):
     export = tmp_path / "report.json"
     export.write_text("old")
     if os.geteuid() == 0:
@@ -183,33 +194,76 @@ def test_an_export_keeps_its_owner_and_group(tmp_path):
         os.chown(export, -1, others[0])
     export.chmod(0o640)
     before = export.stat()
-    writing.write_outputs([(export, "new")])
+    _update(export, role)
     after = export.stat()
-    assert export.read_text() == "new"
     assert (after.st_uid, after.st_gid) == (before.st_uid, before.st_gid)
     assert stat.S_IMODE(after.st_mode) == 0o640
 
 
-def test_every_name_of_an_export_gets_the_new_content(tmp_path):
-    export, second_name = tmp_path / "report.json", tmp_path / "latest.json"
+def test_a_second_name_of_an_export_is_not_written(tmp_path):
+    """The other name can belong to a file that nobody asked secguard to write."""
+    export, other = tmp_path / "report.json", tmp_path / "other"
     export.write_text("old")
-    os.link(export, second_name)
+    os.link(export, other)
     writing.write_outputs([(export, "new")])
-    assert [export.read_text(), second_name.read_text()] == ["new", "new"]
+    assert [export.read_text(), other.read_text()] == ["new", "old"]
+
+
+@pytest.mark.parametrize("link", ["hard", "symbolic"])
+def test_a_file_is_never_written_in_place_through_a_link(tmp_path, monkeypatch, link):
+    export, other = tmp_path / "report.json", tmp_path / "other"
+    other.write_text("kept")
+    if link == "hard":
+        os.link(other, export)
+    else:
+        export.write_text("old")
+
+    def refuse(_, destination):
+        if link == "symbolic":  # another program changes the path after the last check
+            destination.unlink()
+            try:
+                destination.symlink_to(other)
+            except OSError as exc:
+                pytest.skip(f"cannot create symbolic links: {exc}")
+        raise OSError(errno.EBUSY, "refused")
+
+    monkeypatch.setattr(writing.os, "replace", refuse)
+    with pytest.raises(writing.UnsafeWriteError, match="link"):
+        writing.write_outputs([(export, "new")])
+    assert other.read_text() == "kept"
+
+
+def test_a_marker_written_in_place_is_invalid_until_the_set_is_complete(tmp_path, monkeypatch):
+    export, marker = tmp_path / "report.json", tmp_path / "manifest"
+    writing.write_outputs([(export, "old")], manifest=marker)
+    monkeypatch.setattr(writing, "_replacement_keeps_access", lambda path, _: path != marker)
+
+    def fail(*_):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(writing.os, "replace", fail)
+        with pytest.raises(OSError, match="disk full"):
+            writing.write_outputs([(export, "new")], manifest=marker)
+    assert marker.is_file(), "the marker keeps its access rules, so it is not removed"
+    with pytest.raises(writing.UnsafeWriteError):
+        writing.verify_output_manifest(marker)
+    writing.write_outputs([(export, "new")], manifest=marker)
+    assert writing.verify_output_manifest(marker)["complete"] is True
 
 
 @pytest.mark.skipif(
     os.name == "nt" or os.geteuid() == 0, reason="needs a directory that refuses new files"
 )
-def test_an_export_in_a_directory_that_refuses_new_files_is_updated(tmp_path):
+def test_a_set_in_a_directory_that_refuses_new_files_is_updated(tmp_path):
     directory = tmp_path / "reports"
-    directory.mkdir()
-    export = directory / "report.json"
-    export.write_text("old")
+    export, marker = directory / "report.json", directory / "manifest"
+    writing.write_outputs([(export, "old")], manifest=marker)
     directory.chmod(0o555)
     try:
-        writing.write_outputs([(export, "new")])
+        writing.write_outputs([(export, "new")], manifest=marker)
         assert export.read_text() == "new"
+        assert writing.verify_output_manifest(marker)["complete"] is True
         with pytest.raises(PermissionError):
             writing.write_outputs([(directory / "another.json", "new")])
     finally:
