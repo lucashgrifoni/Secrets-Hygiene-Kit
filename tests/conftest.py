@@ -41,6 +41,15 @@ def catalog():
     return load_catalog()
 
 
+@pytest.fixture(autouse=True)
+def away_from_local_waivers(tmp_path_factory, monkeypatch) -> None:
+    """The gate also reads .secguard/waivers.yaml from the current folder.
+
+    The new folder is not tmp_path, so outputs written there stay outside the current one.
+    """
+    monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
+
+
 @pytest.fixture
 def today() -> date:
     """A fixed date so every lifecycle assertion is deterministic."""

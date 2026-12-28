@@ -20,6 +20,10 @@
   in a TruffleHog report. These valid reports were rejected with exit `2`. Only a
   line feed now separates records: a file with two or more records separated by
   another character, which 1.0.0 read, exits with `2`.
+- Stop reporting an empty file as zero findings when `--format` names a format
+  that refuses it, such as `gitleaks`, `betterleaks` or `detect-secrets`. The error,
+  still with exit `2`, now says that the file is empty. With the default `auto`, an
+  empty file is still accepted as TruffleHog output, with a notice.
 - Stage report exports before publication and replace individual files through
   same-directory temporary files. Add opt-in `--output-manifest` and
   `scan verify-outputs` for checksummed completion evidence. Multi-file rollback
