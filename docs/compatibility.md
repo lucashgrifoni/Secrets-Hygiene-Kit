@@ -173,10 +173,10 @@ repository review and access controls must protect policy changes.
 ## Supported environments and tested integrations
 
 The supported runtime matrix is Python 3.12, 3.13 and 3.14 on Linux, Windows and
-macOS. The package's Python floor is 3.12; a permissive package constraint does
-not establish support for future Python versions. Distribution is by versioned
-GitHub Release wheel and source archive. PyPI is outside the supported
-distribution channels.
+macOS. The unreleased candidate is also tested with Python 3.15. The package's
+Python floor is 3.12; a permissive package constraint does not establish support
+for future Python versions. Distribution is by versioned GitHub Release wheel and
+source archive. PyPI is outside the supported distribution channels.
 
 | Producer or consumer | Tested version and scope |
 | --- | --- |
