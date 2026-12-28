@@ -13,6 +13,8 @@ symlink by design; below it, the tree is whatever the checkout contains.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -26,9 +28,27 @@ class UnsafeWriteError(Exception):
     """Raised for a linked, unusable, or conflicting output destination."""
 
 
+def _in_place_mode(path: Path) -> int:
+    """Return the permission bits that writing the destination in place would leave.
+
+    A temporary file is private to its owner, and replacing a file needs no write
+    permission on it. Without this, an export would change who can read it, and a
+    read-only file would be lost.
+    """
+    information = _stat_if_present(path)
+    if information is None:
+        mask = os.umask(0)
+        os.umask(mask)
+        return 0o666 & ~mask
+    if not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+    return information.st_mode & 0o777
+
+
 def _stage_output(path: Path, content: str) -> Path:
     """Prepare an exclusive UTF-8 file on the destination filesystem."""
     assert_output_paths([path], [])
+    mode = _in_place_mode(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     assert_output_paths([path], [])
     temporary: Path | None = None
@@ -46,6 +66,8 @@ def _stage_output(path: Path, content: str) -> Path:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
+        with contextlib.suppress(OSError):  # some mounted filesystems refuse chmod
+            temporary.chmod(mode)
         return temporary
     except BaseException:
         if temporary is not None:

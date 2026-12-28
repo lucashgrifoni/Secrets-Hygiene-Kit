@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import stat
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -69,6 +71,58 @@ def test_interrupted_publication_invalidates_old_marker_and_keeps_files_whole(
     monkeypatch.setattr(writing.os, "replace", replace)
     writing.write_outputs([(first, "new one"), (second, "new two")], manifest=marker)
     assert writing.verify_output_manifest(marker)["complete"] is True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no permission bits")
+@pytest.mark.parametrize(("umask", "expected"), [(0o022, 0o644), (0o077, 0o600)])
+def test_a_new_export_follows_the_umask(tmp_path, umask, expected):
+    """The temporary file is private, but another account may have to read the export."""
+    export, marker = tmp_path / "report.json", tmp_path / "manifest"
+    previous = os.umask(umask)
+    try:
+        writing.write_outputs([(export, "{}")], manifest=marker)
+        assert os.umask(umask) == umask, "writing must not change the umask of the process"
+    finally:
+        os.umask(previous)
+    assert [stat.S_IMODE(path.stat().st_mode) for path in (export, marker)] == [expected] * 2
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no permission bits")
+def test_a_replaced_export_keeps_its_permission_bits(tmp_path):
+    export = tmp_path / "report.json"
+    export.write_text("old")
+    export.chmod(0o664)
+    writing.write_outputs([(export, "new")])
+    assert export.read_text() == "new"
+    assert stat.S_IMODE(export.stat().st_mode) == 0o664
+
+
+def test_a_filesystem_that_refuses_chmod_still_gets_the_export(tmp_path, monkeypatch):
+    def refuse(self, mode):
+        raise PermissionError("chmod is not supported")
+
+    export = tmp_path / "report.json"
+    monkeypatch.setattr(Path, "chmod", refuse)
+    writing.write_outputs([(export, "{}")])
+    assert export.read_text() == "{}"
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write to a read-only file"
+)
+def test_a_read_only_export_is_refused_and_named_before_any_file_changes(tmp_path):
+    raw, first, kept = [tmp_path / name for name in ("raw.json", "first.json", "kept.sarif")]
+    raw.write_text("[]")
+    first.write_text("old one")
+    kept.write_text("kept")
+    kept.chmod(0o444)
+    result = CliRunner().invoke(
+        app, ["scan", "check", "-i", str(raw), "--json", str(first), "--sarif", str(kept)]
+    )
+    assert result.exit_code == 2, result.output
+    assert (first.read_text(), kept.read_text()) == ("old one", "kept")
+    assert "kept.sarif" in result.output
+    assert not list(tmp_path.glob(".secguard-*.tmp"))
 
 
 @pytest.mark.parametrize("gate", ["PASS", "BLOCK"])

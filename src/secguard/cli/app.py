@@ -684,7 +684,7 @@ def scan_check(
         write_outputs(outputs, manifest=output_manifest, gate="BLOCK" if outcome.failed else "PASS")
     except (OSError, UnsafeWriteError) as exc:
         raise _fail(
-            "cannot publish output set; some exports may have changed; rerun all exports"
+            f"cannot publish output set: {exc}; some exports may have changed; rerun all exports"
         ) from exc
     for path, _ in outputs:
         _written(path)

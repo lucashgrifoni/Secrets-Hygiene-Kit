@@ -2,12 +2,19 @@
 
 These additions are unreleased. Published 1.0.0 artifacts retain their original behavior.
 
-`scan check`, `scan normalize` and `report` prepare UTF-8 files in exclusive
-temporaries in the destination directory, flush and fsync their content, then
-replace the destination. A failure before replacement preserves the previous
-file. New files use the temporary file's restrictive permissions; replacement
-does not retain the previous inode, owner, ACL or extended attributes. On
-Windows, effective access also depends on the destination directory's ACL.
+`scan check`, `scan normalize`, `report`, `policy show` and `incident start`
+prepare UTF-8 files in exclusive temporaries in the destination directory, flush
+and fsync their content, then replace the destination. A failure before
+replacement preserves the previous file.
+
+A new file follows the umask, a replaced file keeps its permission bits, and a
+read-only file is refused with `2`. Replacement does not retain the previous
+inode, owner, group, ACL or extended attributes. On Windows, effective access also
+depends on the destination directory's ACL.
+
+The destination directory must allow new files. A writable file in a directory
+that does not, or a single file mounted into a container, exits with `2`: choose
+or mount a directory instead.
 
 `scan check` renders and stages every requested export before publication.
 Staging failure leaves existing exports unchanged. Replacement remains
