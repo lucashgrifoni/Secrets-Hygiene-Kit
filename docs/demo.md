@@ -7,7 +7,7 @@ exports. It does not run a scanner, authenticate a credential or change a provid
 ![Recorded secguard BLOCK and PASS demonstration](images/secguard-demo.png)
 
 The capture records secguard 0.4.0 on Windows, with the date fixed to 2026-10-05.
-The example below exercises the same scenarios on Linux and Windows.
+The example below exercises the same scenarios on Linux, Windows and macOS.
 
 ## Run it
 
@@ -18,7 +18,7 @@ git clone https://github.com/lucashgrifoni/secrets-hygiene-kit.git
 cd secrets-hygiene-kit
 ```
 
-[Install the versioned wheel](https://github.com/lucashgrifoni/secrets-hygiene-kit/blob/main/README.md#install-100) and activate its
+[Install the versioned wheel](https://github.com/lucashgrifoni/secrets-hygiene-kit/blob/main/README.md#install-110) and activate its
 virtual environment. Then run:
 
 ```console

@@ -1,6 +1,7 @@
 # Output publication and recovery
 
-These additions are unreleased. Published 1.0.0 artifacts retain their original behavior.
+This page describes secguard 1.1.0 and later. Version 1.0.0 writes each export in
+place and has no completion marker.
 
 `scan check`, `scan normalize`, `report`, `policy show` and `incident start`
 prepare UTF-8 files in exclusive temporaries in the destination directory, flush

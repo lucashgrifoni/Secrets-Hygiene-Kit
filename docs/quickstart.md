@@ -1,11 +1,11 @@
 # Quickstart
 
-Install the versioned wheel using the [README](https://github.com/lucashgrifoni/secrets-hygiene-kit/blob/main/README.md#install-100).
+Install the versioned wheel using the [README](https://github.com/lucashgrifoni/secrets-hygiene-kit/blob/main/README.md#install-110).
 Use the virtual environment's executable for every command below.
 
-These examples target 1.0.0. Earlier release artifacts retain their original behavior.
+These examples target 1.1.0. Earlier release artifacts retain their original behavior.
 See [compatibility and support](compatibility.md) for the 1.x contract and
-migration from 0.5.0.
+migration from 1.0.0 and 0.5.0.
 
 ## 1. Create the starter files
 
@@ -74,8 +74,8 @@ Reimport recomputes classification and identifiers and preserves the stronger
 imported/catalog severity. It does not prove the report's source is trustworthy.
 Use `--format betterleaks` for Betterleaks 1.x JSON; auto-detection treats its
 ambiguous array as Gitleaks. Normalize it explicitly before combining producers.
-The unreleased candidate detects [Betterleaks 2.x](detector-compatibility.md#betterleaks-2x)
-reports automatically.
+[Betterleaks 2.x](detector-compatibility.md#betterleaks-2x) reports are detected
+automatically.
 
 ## 4. Export evidence
 
@@ -89,14 +89,13 @@ automatic PR summaries, configure the composite action as described in
 
 Give each export a distinct path, separate from every input, the selected
 waiver file and any explicitly selected rule catalog. A conflicting destination
-exits with `2` before any export is written. The unreleased implementation
-stages content and replaces whole files; sequential publication can still leave
-a mixed set after a later I/O error. Use the optional completion marker and
-verification command in [output safety](output-safety.md) when a consumer needs
-evidence that all selected exports were completed. Published 1.0.0 does not
-include these additions.
+exits with `2` before any export is written. secguard prepares every export before
+it changes a file; sequential publication can still leave a mixed set after a later
+I/O error. Use the optional completion marker and verification command in
+[output safety](output-safety.md) when a consumer needs evidence that all selected
+exports were completed.
 
-The candidate also offers opt-in `--minimize-metadata` on `scan check`,
+secguard also offers opt-in `--minimize-metadata` on `scan check`,
 `scan normalize` and `report`. Read the [field policy](metadata-policy.md) before
 sharing exports; identity and location metadata still require review.
 
@@ -127,12 +126,12 @@ and evidence. Source cleanup alone does not invalidate a credential.
 For a confirmed synthetic fixture, record a reviewed exception:
 
 ```console
-secguard waivers add --rule "secret-type:aws-access-key" --path "tests/fixtures/**" --reason "Synthetic detector fixture." --owner appsec@example.invalid --approver security-lead --expires 2026-11-01
+secguard waivers add --rule "secret-type:aws-access-key" --path "tests/fixtures/**" --reason "Synthetic detector fixture." --owner appsec@example.invalid --approver security-lead --expires YYYY-MM-DD
 ```
 
-Select a future expiry within 365 days. The date above is an example, not
-approval of a waiver. The owner and approver fields record your process;
-secguard does not verify their identities.
+Replace `YYYY-MM-DD` with a future date, at most 365 days ahead; more than 90 days
+prints a warning. The owner and approver fields record your process; secguard does
+not verify their identities.
 
 Scopes use directory-aware globs. A detector rule scope must cover all rules
 contributing to a combined finding. Partial coverage remains active and is

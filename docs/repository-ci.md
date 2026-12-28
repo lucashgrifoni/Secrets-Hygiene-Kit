@@ -61,7 +61,8 @@ required. Publishing artifacts, an absent job or a green workflow with skipped
 scanning is insufficient.
 
 The CLI matrix has twelve OS/Python combinations. Additional Action cases distinguish
-an optional absent default waiver from an explicitly selected absent file.
+an optional absent default waiver from an explicitly selected absent file, and one
+reads a report captured from Betterleaks 2.x.
 The `OPA policy contract` job verifies allow, deny, compilation failure and
 undefined decisions with a checksum-verified OPA 1.21.1 binary. `Release checks`
 requires that job to succeed.

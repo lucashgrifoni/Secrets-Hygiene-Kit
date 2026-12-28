@@ -1,6 +1,6 @@
 # Optional metadata minimization
 
-This option is unreleased; published 1.0.0 defaults are unchanged.
+This option requires secguard 1.1.0 or later. The defaults are the same as in 1.0.0.
 
 ```console
 secguard scan check --input gitleaks.json --minimize-metadata --json findings.json --sarif findings.sarif
@@ -18,7 +18,7 @@ external services. The default remains the existing metadata-preserving mode.
 | `secret_title`, catalog title | Packaged or explicitly selected catalog | Use the neutral title `Secret finding`; preserve classification, rule mappings and severity |
 | Waiver reason, owner, approver | Selected waiver policy | Replace in-memory display prose; preserve ID, rule, path and expiry; never rewrite the policy file |
 | Canonical JSON and normalize stdout | Projected findings | Same strict `/v1` shape and original identities, minimized prose |
-| SARIF | Findings, catalog and waiver summaries | Minimized messages, titles and suppression prose; same locations, severities and fingerprints |
+| SARIF | Findings, catalog and waiver summaries | Minimized messages and titles; same locations, severities and fingerprints. Suppressions name only the waiver ID, with or without the option |
 | OPA | Reconciled findings | Minimized prose; same resolved gate, waiver IDs, statuses and classification |
 | DefectDojo | Active findings | Minimized titles/descriptions; same severity and stable unique IDs; use the documented ID matching settings |
 | Remediation exchange | Active findings | Existing allowlist already excludes these prose fields; exchange identity and content remain unchanged |
@@ -55,6 +55,10 @@ fingerprints and waiver IDs remain caller-controlled metadata. They may
 themselves contain sensitive information. They are retained because changing
 them could alter correlation, waiver scope or the record's meaning. Review
 these fields and completion-marker paths before sharing any artifact.
+
+When a detector gives no fingerprint, secguard calculates one from the scanner, rule,
+location and original message. Someone who has the export can use it to confirm a
+guess of a short message.
 
 There is no universal secret-removal guarantee or measured detector
 false-positive/false-negative rate: this is an explicit field policy, not a

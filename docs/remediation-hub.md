@@ -4,13 +4,13 @@ Secguard exports active findings as `secguard.remediation/v1`. Its optional
 Python bridge converts that exchange into AppSec Remediation Hub findings,
 groups and tasks, and writes a local preview of GitHub issue payloads.
 
-The unreleased bridge accepts Hub `0.1.0` from the clean source commit
+The bridge accepts Hub `0.1.0` from the clean source commit
 `fbd3b004b5eb7a3b5ffd29a83070292d4cadbf99`. It checks the digest of all 55
 Python source files before loading consumer services. The expected source
 digest is `f75703b426e51067becc6108c719bc1ba4f39ec5b0a3a66b2cb5e30a2f0bec8c`;
 modified trees, extra Python files and other versions are rejected. This is a
 compatibility pin, not authentication, sandboxing or a dependency audit.
-The published 1.0.0 bridge keeps its earlier behavior.
+The bridge in 1.0.0 does not check the consumer source.
 
 Hub is still a separate PreAlpha project. This bridge remains experimental,
 outside the stable 1.x guarantee. Testing a clean source-built wheel does not
@@ -21,12 +21,12 @@ optional for all other secguard commands.
 
 Build from a Git archive of that exact commit, preserving its original bytes
 rather than an editable or CRLF-converted worktree. In a fresh virtual
-environment, install the source-built Hub wheel and the candidate secguard
-wheel. Do not install the Hub checkout with unrelated local modifications.
+environment, install the source-built Hub wheel and the secguard wheel. Do not
+install the Hub checkout with unrelated local modifications.
 
 ```console
 python -m build path/to/clean-hub --outdir hub-dist
-python -m pip install hub-dist/appsec_remediation_hub-0.1.0-py3-none-any.whl path/to/secguard-candidate.whl
+python -m pip install hub-dist/appsec_remediation_hub-0.1.0-py3-none-any.whl path/to/secrets_hygiene_kit-1.1.0-py3-none-any.whl
 python scripts/validate_hub.py --result hub-pilot.json
 ```
 
@@ -147,7 +147,7 @@ the previous preview untouched; it is still historical, not a new receipt.
 
 ## Review the issue preview
 
-The unreleased output is a `secguard.hub-preview/v2` receipt with `dry_run: true`,
+The output is a `secguard.hub-preview/v2` receipt with `dry_run: true`,
 the repository, original gate, waived count, import counts and issue payloads.
 It adds `hub_source_revision`, `hub_source_digest`, `run_id` and
 `database_committed`. Consumers of the experimental v1 receipt must select the
