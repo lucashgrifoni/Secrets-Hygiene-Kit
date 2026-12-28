@@ -4,8 +4,9 @@ Snapshot: 2026-10-15. Release line: 1.0.
 
 Unreleased work dated 2026-10-16 implements per-file output replacement and
 optional completion markers, optional caller-prose minimization and recovery
-improvements for the source-pinned experimental Hub bridge. These changes do
-not modify the published 1.0.0 release. See the [unreleased changelog](CHANGELOG.md#unreleased).
+improvements for the source-pinned experimental Hub bridge. Unreleased work dated
+2026-12-28 reads Betterleaks 2.x reports. These changes do not modify the
+published 1.0.0 release. See the [unreleased changelog](CHANGELOG.md#unreleased).
 
 The project remains a report-processing CLI: normalization, classification,
 combined findings, expiring waivers, build decisions, evidence output and
@@ -43,6 +44,7 @@ Known limits: selected metadata may contain sensitive information supplied by
 a caller; scanner completion must be enforced by its own step; waiver
 approvers are recorded rather than authenticated; combined findings require
 matching type, path and line; filesystem guards do not prevent concurrent
-destination changes. Betterleaks 2.x envelopes are outside the tested adapter.
+destination changes. Unreleased Betterleaks 2.x support was tested with
+reports captured from the 2.0.3 executable on Windows only.
 DefectDojo reimport requires stable-ID matching; the tested consumer preserves
 existing severities, so changed severity needs review. See [integration details](docs/integrations.md).

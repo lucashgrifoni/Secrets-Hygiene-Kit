@@ -25,8 +25,8 @@ Missing, unknown, error and needs-validation map to null. Unrecognized values
 fail rather than silently weakening results. These are imported report claims,
 with no provider request by secguard.
 
-Betterleaks 2.x envelopes are outside this adapter. The capture script requires
-the pinned Windows binary hash; its help describes reproduction:
+The capture script requires the pinned Windows binary hash; its help describes
+reproduction:
 
 ```console
 python scripts/capture_betterleaks_fixtures.py --help
@@ -34,6 +34,125 @@ python scripts/capture_betterleaks_fixtures.py --help
 
 Regression tests check corpus hashes, identity, classification, clean/malformed
 inputs, verification semantics and credential-canary redaction.
+
+## Betterleaks 2.x
+
+Reading 2.x reports is unreleased; published 1.0.0 accepts the 1.x array only.
+The adapter follows the JSON Schema, writer source and migration notes published
+with [Betterleaks 2.0.3](https://github.com/betterleaks/betterleaks/tree/v2.0.3/docs).
+Its [corpus](https://github.com/lucashgrifoni/secrets-hygiene-kit/tree/main/tests/fixtures/betterleaks-2.0.3)
+holds seven reports captured on Windows amd64 with the official 2.0.3
+executable: file, folder and Git scans with findings, a scan with a masked rule
+and path, clean scans in both formats and a failed scan. Its provenance record
+holds the same kinds of hashes and arguments as the 1.9.0 one. Validation was not
+enabled, and executables for other systems were not tested.
+
+```console
+betterleaks git . --redact --silent --exit-code 0 --output betterleaks.json
+secguard scan check --input betterleaks.json --input trufflehog.jsonl
+```
+
+`--exit-code 0` leaves the decision on findings to secguard; a scan that fails
+still exits with a nonzero code. Betterleaks 2.x also prints each finding on
+standard output, which CI keeps in the job log; `--silent` stops that and keeps the
+scanner log. A scan does not contact credential providers unless `--validate`,
+`--analyze` or their environment variables enable it.
+
+`--redact` masks the secret of each finding. A different secret elsewhere in the
+finding, such as in its commit message or file name, stays in the report. 2.x also
+masks other captured values, such as the scheme, user or host of a URL that holds a
+password, wherever they occur in the finding: `src/http_client.py` can arrive as
+`src/REDACTED_client.py`. Findings of different files would then look like one,
+and a mapped rule would lose its severity. A report with a masked rule, path or
+commit therefore exits with `2`, and so does one without a commit if an attribute
+name is masked, because it may be the commit's. Scan again without `--redact`, keep
+that report outside the repository and delete it after the check. Without `--silent`,
+this scan would print the secrets:
+
+```console
+betterleaks git . --silent --exit-code 0 --output ../betterleaks-private.json
+secguard scan check --input ../betterleaks-private.json --input trufflehog.jsonl
+```
+
+secguard does not read the secret, but it writes file paths to its outputs. If a
+file name holds a secret, the outputs hold it too, so review them before sharing.
+
+Use `--redact` without a percentage. `--redact=95` can turn `[user].ts` into
+`[...].ts`, which is also a real route name and is read.
+
+A file whose real name contains `REDACTED` or three dots is refused in the same way,
+even without `--redact`. The exceptions are route names such as `[...slug]`,
+`[...].ts` and `(...)photo` at the start of a folder or file name. Names such as
+`(.)[...slug]` and `blog-[...slug]`, a folder named only `[...]` and a route file at
+the root of an archive are refused.
+
+Renaming the file does not help a Git scan, because history keeps the old name. Deal
+with its finding by hand, then skip the path in a Betterleaks configuration passed
+with `--config`. Write the path as the report shows it; `betterleaks fs .` puts `./`
+before it. Save the file as UTF-8 without a byte order mark:
+
+```toml
+prefilter = '''attributes["path"] == "docs/v1...v2.env"'''
+
+[extend]
+useDefault = true
+```
+
+Scan a repository with `betterleaks git .`. By default it skips changes made in a
+merge commit, such as a conflict resolution; add `--include=merges` to cover them.
+A finding that the merge also carries can then get another ID. Unlike 1.x,
+`betterleaks fs .` also reads the `.git` folder, so it can report findings inside
+Git storage.
+
+JSON and JSON Lines are detected automatically. A report needs schema version
+`"1"` and one final scan record, with state `complete` and a count equal to the
+findings present. Anything else exits with `2`, except an empty file. Betterleaks
+closes the report of an interrupted scan as valid JSON, so one without findings
+would otherwise look clean. Reports from the Betterleaks Go SDK have no scan
+record and are refused, except an empty list, which is also a clean 1.x report.
+Use waivers instead of removing findings from a report.
+
+`complete` does not mean that everything was read. Betterleaks skips files it
+cannot open, damaged archives, and commits and files over its limits. The report
+does not mention them; the scanner log usually does, so check it for skipped
+content. `--git-max-blob-mib` raises the size limit for files in Git.
+
+Only filesystem and Git scans are read; reports of other scans exit with `2`.
+Findings of a container, code host, bucket or URL scan can share a path without
+coming from the same place. On standard input, a patch that Betterleaks does not
+recognize, such as a UTF-16 file written by `>` in Windows PowerShell 5.1, ends as
+a complete scan without findings. To check a range of commits, use
+`betterleaks git . --revision <base>..<head>`.
+
+Auto-detection reads an empty file as TruffleHog output without findings and
+accepts it with a notice. A Betterleaks `.jsonl` scan killed before its first
+finding leaves an empty file; a `.json` report starts with a header, so it is
+refused when cut short. Prefer `.json`, or select `--format betterleaks`, which
+refuses an empty file. In both cases the scanner step must succeed.
+
+The adapter reads rule, description, path, start line and column, `git.sha` and
+`analysis.status`, whose values map as in 1.x. It never reads `match`, which holds
+the secret and a SHA-256 of it that `--redact` keeps. As with the other producers,
+a finding without a relative file path is an input error. That affects Git content
+without a file, such as commit messages, notes and unreachable objects. Merge
+commits have a path and are read.
+
+2.x replaced the 1.x location fingerprint with that digest. secguard rebuilds
+the 1.x form, `[commit:]path:rule:line`, so a finding with the same rule, path,
+line and commit keeps its ID, SARIF fingerprint and waiver matches after a
+scanner upgrade, provided the 1.x report was read with `--format betterleaks`.
+Auto-detection reads 1.x reports as Gitleaks; in 2.x those findings get new IDs,
+and `gitleaks:` waivers no longer match them. The `./` that `betterleaks fs .`
+writes before each path is dropped, because 1.x did not write it. 1.x did keep a
+`./` typed before a single file; findings from such a scan get a new ID and keep
+their waivers. Every Betterleaks rule mapped by the packaged catalog exists in
+the default rules of both 1.9.0 and 2.0.3.
+
+The 2.x capture script also requires the pinned Windows binary hash:
+
+```console
+python scripts/capture_betterleaks_v2_fixtures.py --help
+```
 
 ## Original producer corpus
 
@@ -103,8 +222,10 @@ test inputs; the producers did not emit them.
 
 Download the versions above from their official sources and check them against
 the lock. Install detect-secrets and the wheel versions listed in the lock in an
-isolated environment. Keep binaries, inputs, caches and receipts under the
-ignored `melhorias/09_evidencias/mel_002_detector_producers` directory.
+isolated environment. Keep binaries, environments and caches under the ignored
+`tests/.local` directory. `scripts/regenerate_detector_fixtures.py` writes its
+inputs, reports and receipts to the ignored
+`melhorias/09_evidencias/mel_002_detector_producers` directory.
 
 The capture uses these producer arguments from the synthetic directory:
 
@@ -123,10 +244,10 @@ python scripts/regenerate_detector_fixtures.py --gitleaks <GITLEAKS_CLI> --truff
 ```
 
 For the recorded Windows capture, Python's legacy path limit prevented normal
-imports from the long checkout path. A temporary drive mapping to the same
-evidence directory and a `.py` loader supplied the isolated package directory
-on `sys.path`, then called the unmodified `detect_secrets.main.main` entrypoint
-under `python -S`. The loader's digest and kind are recorded in the manifest;
+imports from the long checkout path. A temporary drive mapping to the evidence
+directory, which then also held the isolated environment, and a `.py` loader
+supplied the isolated package directory on `sys.path`, then called the unmodified
+`detect_secrets.main.main` entrypoint under `python -S`. The loader's digest and kind are recorded in the manifest;
 the package itself came from the verified wheel. The loader changed no detector
 logic. A short checkout path can use the ordinary detect-secrets executable.
 

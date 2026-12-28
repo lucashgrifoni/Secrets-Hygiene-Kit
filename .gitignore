@@ -4,6 +4,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .coverage
+
+# Local test material: labs, downloaded scanners, raw reports, temporary files.
+/tests/.local/
+
 dist/
 build/
 .venv/

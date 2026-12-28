@@ -208,6 +208,23 @@ def test_trufflehog_json_array_form_is_accepted(tmp_path, catalog):
     assert len(document.findings) == 2
 
 
+def test_a_next_line_character_in_a_value_does_not_split_a_trufflehog_record(tmp_path, catalog):
+    """Go escapes U+2028 and U+2029 in JSON but not U+0085, where splitlines() also breaks."""
+    first, second = TRUFFLEHOG_REPORT.read_text(encoding="utf-8").strip().split("\n")
+    record = json.loads(first)
+    record["SourceMetadata"]["Data"]["Git"]["email"] = "Synthetic\x85Author <dev@example.invalid>"
+    report = tmp_path / "trufflehog.jsonl"
+    report.write_text(
+        json.dumps(record, ensure_ascii=False) + "\n" + second + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    for report_format in ("auto", "trufflehog"):
+        document = load_report(report, report_format=report_format, catalog=catalog)
+        assert document == load_report(TRUFFLEHOG_REPORT, catalog=catalog)
+
+
 # --------------------------------------------------------------- detect-secrets
 
 

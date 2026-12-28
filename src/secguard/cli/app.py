@@ -342,6 +342,16 @@ def _load_findings(
     report_format: str,
     catalog: RuleCatalog,
 ) -> FindingDocument:
+    try:
+        findings = minimize_findings(
+            load_reports(inputs, report_format=report_format, catalog=catalog)  # type: ignore[arg-type]
+        )
+    except FindingError as exc:
+        raise _fail(str(exc)) from exc
+    except OSError as exc:
+        raise _fail(f"cannot access scanner report: {exc.strerror or 'filesystem error'}") from exc
+
+    # Some formats refuse an empty file, so it counts as zero findings only from here on.
     empty = [path for path in inputs if is_empty_report(path)]
     for path in empty:
         _note(
@@ -361,12 +371,7 @@ def _load_findings(
             "writes JSON Lines. Confirm the detector step ran and wrote where you think."
         )
 
-    try:
-        return minimize_findings(load_reports(inputs, report_format=report_format, catalog=catalog))  # type: ignore[arg-type]
-    except FindingError as exc:
-        raise _fail(str(exc)) from exc
-    except OSError as exc:
-        raise _fail(f"cannot access scanner report: {exc.strerror or 'filesystem error'}") from exc
+    return findings
 
 
 def _preflight_outputs(outputs: list[Path | None], protected: list[Path]) -> None:

@@ -60,8 +60,8 @@ def is_empty_report(path: Path) -> bool:
     this to tell the operator which inputs were blank, because an empty report
     is also what a detector that crashed leaves behind.
     """
-    # A file that cannot be read at all is not "empty" — saying so would print
-    # a note contradicting the error the loader is about to raise.
+    # A file that cannot be read at all is not "empty", so it must not be counted
+    # as zero findings.
     try:
         return path.is_file() and not read_report_text(path).strip()
     except (FindingParseError, OSError, UnicodeDecodeError):
@@ -107,11 +107,15 @@ def load_report(
     # zero-byte file. Rejecting it as bad input would fail the gate on exactly
     # the repositories that have nothing to report, while the equivalent clean
     # gitleaks (`[]`) and detect-secrets (empty `results`) reports pass. The CLI
-    # names every empty input so a detector that crashed is still visible.
+    # names every empty input that it accepts, and the error below names a refused
+    # one, so a detector that crashed is still visible.
     if not text.strip():
         if report_format in {"auto", "trufflehog"}:
             return FindingDocument()
-        raise FindingParseError(f"{path}: {report_format} requires a JSON payload")
+        raise FindingParseError(
+            f"{path} is empty; {report_format} requires a JSON payload. "
+            "A detector that failed to run leaves the same file behind."
+        )
 
     resolved_format = report_format if report_format != "auto" else detect_format(text, source=path)
 
@@ -169,6 +173,8 @@ def detect_format(text: str, *, source: Path | str) -> str:
         return "gitleaks"
     if trufflehog.looks_like_trufflehog(content):
         return "trufflehog"
+    if betterleaks.looks_like_betterleaks_2x(content):
+        return "betterleaks"
 
     raise FindingParseError(
         f"{source}: could not infer the scanner format; "

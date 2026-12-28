@@ -185,7 +185,10 @@ The document is report data; it does not authenticate the detector's claims.
 
 Betterleaks 1.x reports resemble Gitleaks reports. Select `--format betterleaks`
 explicitly. To combine them with other producers, normalize that report first
-and combine its canonical output using `--format auto`.
+and combine its canonical output using `--format auto`. The unreleased candidate
+also detects Betterleaks 2.x reports; see
+[detector compatibility](docs/detector-compatibility.md#betterleaks-2x) for its
+conditions and limits.
 
 ## Waiver policy
 
@@ -251,8 +254,9 @@ The action skips individual missing paths and fails if no listed report exists.
 
 See [action.yml](action.yml) for inputs, output paths and the playbook freshness check.
 The `waivers` input follows the CLI contract: empty selects the optional default;
-a nonempty path is required. Normalize Betterleaks reports explicitly before
-passing their canonical output to the action.
+a nonempty path is required. Normalize Betterleaks 1.x reports explicitly before
+passing their canonical output to the action. The 1.0.0 action does not read
+Betterleaks 2.x reports.
 
 To publish summaries, explicitly enable `publish-pr-comment` and configure a
 fixed `comment-repository` in a trusted same-repository PR job. The publisher

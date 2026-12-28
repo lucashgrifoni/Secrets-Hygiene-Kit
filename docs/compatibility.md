@@ -183,7 +183,7 @@ distribution channels.
 | Gitleaks | 8.30.1, JSON array from `dir` |
 | TruffleHog | 3.97.9, JSON Lines from `filesystem` |
 | detect-secrets | 1.5.0, scan baseline JSON |
-| Betterleaks | 1.9.0, 1.x JSON array selected explicitly with `--format betterleaks`; 2.x envelopes are excluded |
+| Betterleaks | 1.9.0, 1.x JSON array selected explicitly with `--format betterleaks`; 2.x reports, tested with 2.0.3, are read by the unreleased candidate only |
 | OPA | 1.21.1 with the packaged Rego v1 example and reconciled input |
 | DefectDojo | 3.4.0 Generic Findings Import, with the documented matching and reimport settings |
 
@@ -220,9 +220,20 @@ not promote Hub to stable support or change `secguard.remediation/v1`.
 
 The candidate adds opt-in completion manifests and metadata minimization;
 existing invocations, defaults, identity algorithms and stable schemas remain
-unchanged. `scan verify-outputs` reports artifact completeness, including sets
-from a blocked check; it does not turn that check into a pass.
+unchanged, except for the JSON Lines separator below. `scan verify-outputs`
+reports artifact completeness, including sets from a blocked check; it does not
+turn that check into a pass.
 See [output safety](output-safety.md) and the [metadata policy](metadata-policy.md).
+
+It also reads Betterleaks 2.x reports, which 1.0.0 rejects with `2`. Findings use
+the identity that `--format betterleaks` gives 1.x reports, except where 1.x kept a
+`./` typed before a single file. The 1.x adapter and its detection are unchanged.
+This support was tested with reports captured from 2.0.3 on Windows; see
+[detector compatibility](detector-compatibility.md#betterleaks-2x).
+
+JSON Lines records now end only at a line feed. A report with U+0085 inside a
+value, which 1.0.0 rejects, is read. A file with two or more records separated by
+another character, which 1.0.0 reads, exits with `2`.
 
 ## Migrating from 0.5.0 to 1.0.0
 
