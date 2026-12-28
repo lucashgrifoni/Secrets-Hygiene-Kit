@@ -5,9 +5,11 @@
 - Read Betterleaks 2.x JSON and JSON Lines reports with `--format betterleaks`
   or auto-detection. A report needs a completed scan record that counts the
   findings present; interrupted, truncated or concatenated reports exit with `2`.
-  So do scans of standard input, containers and remote sources, and reports whose
-  rule, path or commit was masked by `--redact`; with a percentage, such as
-  `--redact=95`, a name in brackets can become a route name and is read.
+  So do scans of standard input, containers, code hosts, buckets and single URLs,
+  and reports whose rule, path or commit was masked by `--redact`. A real file name
+  with `REDACTED` or three dots is refused too, except route names. With a
+  percentage, such as `--redact=95`, a name in brackets can become a route name
+  and is read.
   Auto-detection still reads an empty file as TruffleHog output without findings;
   `--format betterleaks` refuses it. A finding gets the same ID and fingerprint as
   in a 1.x report read with `--format betterleaks`, unless 1.x kept a `./` typed

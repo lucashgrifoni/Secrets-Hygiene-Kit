@@ -255,7 +255,8 @@ The action skips individual missing paths and fails if no listed report exists.
 See [action.yml](action.yml) for inputs, output paths and the playbook freshness check.
 The `waivers` input follows the CLI contract: empty selects the optional default;
 a nonempty path is required. Normalize Betterleaks 1.x reports explicitly before
-passing their canonical output to the action.
+passing their canonical output to the action. The 1.0.0 action does not read
+Betterleaks 2.x reports.
 
 To publish summaries, explicitly enable `publish-pr-comment` and configure a
 fixed `comment-repository` in a trusted same-repository PR job. The publisher
