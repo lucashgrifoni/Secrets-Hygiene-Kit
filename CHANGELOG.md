@@ -16,11 +16,11 @@
   before a single file. The secret digest in 2.x reports is never read. Tested with
   reports captured from the official 2.0.3 executable on Windows. Betterleaks 1.x
   input is unchanged.
-- Accept JSON Lines records whose values contain U+0085, U+2028 or U+2029, such as a
-  commit author in a TruffleHog report. These valid reports were rejected with exit
-  `2`. Only a line feed now separates records: a file with two or more records
-  separated by another character, which 1.0.0 read, exits with `2`. CRLF files are
-  still read.
+- Accept JSON Lines records with U+0085, U+2028 or U+2029 in free text, such as a
+  commit author in a TruffleHog report, or with a lone carriage return between JSON
+  tokens. These valid reports were rejected with exit `2`. Only a line feed now
+  separates records: a file with two or more records separated by another character,
+  which 1.0.0 read, exits with `2`. CRLF files are still read.
 - Stop reporting an empty file as zero findings when `--format` names a format
   that refuses it, such as `gitleaks`, `betterleaks` or `detect-secrets`. The error,
   still with exit `2`, now says that the file is empty. With the default `auto`, an
@@ -46,22 +46,28 @@
   explicit schema update. The stable remediation exchange is unchanged.
 - Move security maintenance to the latest 1.1.x release and main; 1.0.0 is
   superseded when 1.1.0 is published.
-- Update generated CI starter references and installation examples to 1.1.0.
+- Update generated CI starter references and installation examples to 1.1.0. The
+  GitHub starter no longer asks `actions/setup-python` for its pip cache, which stops
+  the job in a repository without `requirements.txt` or `pyproject.toml`. The starter
+  and the composite Action use `actions/setup-python` 7.1.0.
 
 ### Migrating to 1.1.0
 
 Reports, waivers, catalogs and versioned documents need no conversion, and finding
-identities are retained. Initialized projects keep their files and pins.
+identities are retained. Initialized projects keep their files and pins, so a CI file
+that 1.0.0 generated still installs 1.0.0.
 
 These results can differ from 1.0.0:
 
-- Betterleaks 2.x reports and JSON Lines reports with U+0085, U+2028 or U+2029 inside
-  a value, which exited with `2`, are read, so their findings can block.
+- Betterleaks 2.x reports and the JSON Lines reports described above, which exited
+  with `2`, are read, so their findings can block.
 - A JSON Lines file with two or more records separated by something other than a line
   feed, such as a lone carriage return, exits with `2`. CRLF files are still read.
 - Exports are usually replaced instead of rewritten. Other hard links to one keep the
   previous content and, on macOS, an access control list set on the export itself is
   lost. An export with other hard links that must be written in place exits with `2`.
+- On Windows, an existing export marked hidden or system, which exited with `2`, is
+  written.
 - `incident start --output` refuses a destination that is not a regular file.
 
 Move a Betterleaks scanner to 2.x as a separate step. Auto-detection, the only mode of
@@ -70,7 +76,8 @@ the composite Action, reads 1.x findings as `gitleaks:` and 2.x findings as
 for a `secret-type:` keep matching.
 
 The packaged playbooks were reviewed on 2026-10-05. The freshness check, which the
-Action and the CI starters run by default, fails for this version from 2027-04-04 on.
+Action, the CI starters and the pre-commit starter run by default, fails for this
+version from 2027-04-04 on.
 
 Consumers of the experimental Hub receipt must select `secguard.hub-preview/v2`.
 See [compatibility and support](docs/compatibility.md#migrating-from-100-to-110)

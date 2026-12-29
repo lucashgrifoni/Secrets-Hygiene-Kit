@@ -245,13 +245,16 @@ are exceptions to the [policy for minor releases](#version-and-deprecation-polic
 - A Betterleaks 2.x report, which 1.0.0 rejects with `2`, is read, so its findings
   can block.
 - JSON Lines records end only at a line feed. A report with U+0085, U+2028 or U+2029
-  inside a value, which 1.0.0 rejects, is read. A file with two or more records
-  separated by another character, such as a lone carriage return, which 1.0.0 reads,
-  exits with `2`. CRLF files are still read.
+  in free text, such as a commit author, or with a lone carriage return between JSON
+  tokens, which 1.0.0 rejects, is read. A file with two or more records separated by
+  another character, such as a lone carriage return, which 1.0.0 reads, exits with
+  `2`. CRLF files are still read.
 - An export is replaced instead of rewritten when that changes nobody's access. Other
   hard links to it keep the previous content and, on macOS, an access control list
   set on the export itself is lost. An export that has other hard links and must be
   written in place is refused with `2`. See [output safety](output-safety.md).
+- On Windows, an existing export marked hidden or system, which 1.0.0 refuses with
+  `2`, is written.
 - `incident start --output` refuses a destination that is not a regular file, such as
   `/dev/null`, as the other commands already did.
 - The error for an empty report says that the file is empty. Its exit code is the
@@ -263,7 +266,11 @@ are exceptions to the [policy for minor releases](#version-and-deprecation-polic
    sanitized reports so the previous environment can be reproduced.
 2. Install the versioned 1.1.0 wheel in a separate virtual environment using the
    [README instructions](https://github.com/lucashgrifoni/secrets-hygiene-kit#install-110).
-   Update a composite Action reference to the reviewed 1.1.0 release commit.
+   Update a composite Action reference to the reviewed 1.1.0 release commit. A CI file
+   that `secguard init` generated with 1.0.0 still installs 1.0.0: change `@v1.0.0` to
+   `@v1.1.0` in its install line. In the GitHub workflow, also remove `cache: "pip"` if
+   the repository has no `requirements.txt` or `pyproject.toml`, because
+   `actions/setup-python` stops the job there.
 3. Replay passing, blocking, malformed-input and expired-waiver cases with the
    same reports, catalog, waivers and explicit `--today` date. Compare exit
    status, classification, IDs, waiver applicability and exported decisions.
@@ -275,8 +282,9 @@ are exceptions to the [policy for minor releases](#version-and-deprecation-polic
 
 For rollback, first remove `--output-manifest`, `--minimize-metadata` and
 `scan verify-outputs` from scripts, because 1.0.0 does not have them. Then reinstall
-the 1.0.0 wheel and restore the reviewed Action reference. 1.0.0 reads the
-canonical JSON that 1.1.0 writes, but not Betterleaks 2.x reports.
+the 1.0.0 wheel and restore the previous reference in the Action step or the generated
+CI file. 1.0.0 reads the canonical JSON that 1.1.0 writes, but not Betterleaks 2.x
+reports.
 
 ## Migrating from 0.5.0 to 1.0.0
 

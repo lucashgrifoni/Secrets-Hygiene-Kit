@@ -216,7 +216,7 @@ Replace `YYYY-MM-DD` with a future date.
 - `*` matches within a path segment; `**` can cross directories.
 - Expired waivers suppress nothing and block the gate, even without a matching finding.
 - New waivers added through the CLI must expire within 365 days. Expiries beyond
-  90 days produce a warning.
+  90 days produce a warning. `waivers add` rewrites the file without its comments.
 - Detector-scoped waivers must collectively cover every rule in a combined
   finding. Partial coverage leaves the finding active and produces a notice.
 - A canonical `secret-type:` scope covers that type across detectors and requires
