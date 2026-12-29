@@ -47,9 +47,10 @@
 - Move security maintenance to the latest 1.1.x release and main; 1.0.0 is
   superseded when 1.1.0 is published.
 - Update generated CI starter references and installation examples to 1.1.0. The
-  GitHub starter no longer asks `actions/setup-python` for its pip cache, which stops
-  the job in a repository without `requirements.txt` or `pyproject.toml`. The starter
-  and the composite Action use `actions/setup-python` 7.1.0.
+  GitHub starter no longer asks `actions/setup-python` for its pip cache. Asking for it
+  stops the job in a repository without `requirements.txt` or `pyproject.toml`. The
+  starter and the composite Action use `actions/setup-python` 7.1.0, and the starter
+  `actions/upload-artifact` 7.0.2.
 
 ### Migrating to 1.1.0
 
@@ -65,7 +66,8 @@ These results can differ from 1.0.0:
   feed, such as a lone carriage return, exits with `2`. CRLF files are still read.
 - Exports are usually replaced instead of rewritten. Other hard links to one keep the
   previous content and, on macOS, an access control list set on the export itself is
-  lost. An export with other hard links that must be written in place exits with `2`.
+  lost. On Windows, the file takes the letter case of the name you give. An export with
+  other hard links that must be written in place exits with `2`.
 - On Windows, an existing export marked hidden or system, which exited with `2`, is
   written.
 - `incident start --output` refuses a destination that is not a regular file.

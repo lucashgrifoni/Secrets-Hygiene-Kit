@@ -251,8 +251,9 @@ are exceptions to the [policy for minor releases](#version-and-deprecation-polic
   `2`. CRLF files are still read.
 - An export is replaced instead of rewritten when that changes nobody's access. Other
   hard links to it keep the previous content and, on macOS, an access control list
-  set on the export itself is lost. An export that has other hard links and must be
-  written in place is refused with `2`. See [output safety](output-safety.md).
+  set on the export itself is lost. On Windows, the file takes the letter case of the
+  name you give. An export that has other hard links and must be written in place is
+  refused with `2`. See [output safety](output-safety.md).
 - On Windows, an existing export marked hidden or system, which 1.0.0 refuses with
   `2`, is written.
 - `incident start --output` refuses a destination that is not a regular file, such as
@@ -261,6 +262,8 @@ are exceptions to the [policy for minor releases](#version-and-deprecation-polic
   same.
 - The experimental Hub bridge accepts only the source commit named in the
   [Hub guide](remediation-hub.md), and its receipt is `secguard.hub-preview/v2`.
+
+To migrate:
 
 1. Preserve the 1.0.0 wheel, detector versions, policies and representative
    sanitized reports so the previous environment can be reproduced.
