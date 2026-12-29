@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.1.0] - 2026-12-28
+## [1.1.0] - 2026-12-29
 
 - Read Betterleaks 2.x JSON and JSON Lines reports with `--format betterleaks`
   or auto-detection. A report needs a completed scan record that counts the

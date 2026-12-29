@@ -1,6 +1,6 @@
 # Project status
 
-Snapshot: 2026-12-28. Release line: 1.1.
+Snapshot: 2026-12-29. Release line: 1.1.
 
 Version 1.1.0 reads Betterleaks 2.x reports, prepares every export before it changes
 a file, and adds optional completion markers and optional caller-prose
