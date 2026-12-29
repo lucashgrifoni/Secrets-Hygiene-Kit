@@ -336,6 +336,14 @@ jobs:
             verdict: ERROR
             count: ""
             outputs: "false"
+          - case: betterleaks-v2
+            report: tests/fixtures/betterleaks-2.0.3/file.json
+            waivers: ci-action/waivers.yaml
+            allow-missing: "false"
+            outcome: failure
+            verdict: BLOCK
+            count: "1"
+            outputs: "true"
           - case: windows-pass
             os: windows-latest
             report: ci-action/clean.json

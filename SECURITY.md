@@ -2,10 +2,10 @@
 
 ## Supported version
 
-Security fixes for the 1.0 release line target the latest 1.0.x release and the
-current main development line. Once 1.0.0 is published, earlier beta releases,
-including 0.5.0, are superseded and do not receive separate backports.
-The supported Python versions are 3.12, 3.13 and 3.14 on Linux, Windows and macOS.
+Security fixes for the 1.x release line target the latest 1.1.x release and the
+current main development line. Once 1.1.0 is published, 1.0.0 and the earlier beta
+releases are superseded and do not receive separate backports.
+The supported Python versions are 3.12, 3.13, 3.14 and 3.15 on Linux, Windows and macOS.
 See [compatibility and support](docs/compatibility.md) for the stable 1.x
 interfaces, tested integration versions and migration policy. The optional
 Remediation Hub Python bridge remains experimental.

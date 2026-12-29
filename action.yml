@@ -1,9 +1,9 @@
 name: "secguard secret hygiene gate"
 description: >-
-  Normalize gitleaks, trufflehog, and detect-secrets reports into one canonical
-  finding set, apply the waiver lifecycle, and fail the build on unwaived
-  findings or expired waivers. Reads reports; never runs a scanner and never
-  rotates a credential.
+  Normalize gitleaks, betterleaks 2.x, trufflehog, and detect-secrets reports
+  into one canonical finding set, apply the waiver lifecycle, and fail the build
+  on unwaived findings or expired waivers. Reads reports; never runs a scanner
+  and never rotates a credential.
 author: "Lucas Henrique Grifoni"
 
 branding:
@@ -15,8 +15,9 @@ inputs:
     description: >-
       Newline-separated scanner report paths, one per line. Missing paths are
       skipped, so you can list every report your pipeline might produce, but
-      the run fails if none of them exists. Paths may contain spaces; a space
-      is never a separator.
+      the run fails if none of them exists. The default has no Betterleaks
+      report: list its path here. Paths may contain spaces; a space is never
+      a separator.
     required: false
     default: |
       gitleaks.json

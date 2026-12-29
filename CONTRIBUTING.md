@@ -57,6 +57,6 @@ expiry. Protect waiver and catalog changes through repository review.
 The CLI records these fields without authenticating their authors.
 
 Open a focused pull request that describes the observable change and its
-validation. The release check covers Linux and Windows, installed packages,
-the composite Action and dependency review. See [SECURITY.md](SECURITY.md)
-for private vulnerability reporting.
+validation. `Release checks` covers Linux, Windows and macOS, installed packages
+and the composite Action; `Security checks` includes dependency review. See
+[SECURITY.md](SECURITY.md) for private vulnerability reporting.

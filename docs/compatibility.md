@@ -1,8 +1,9 @@
 # Compatibility and support
 
 This document defines the public contract for secguard 1.x. Version 1.0.0
-promotes the 0.5.0 report-processing behavior to a stable contract; it does not
-add scanner execution, credential-provider access or automatic remediation.
+promoted the 0.5.0 report-processing behavior to a stable contract, and 1.1.0
+follows it. Neither version adds scanner execution, credential-provider access or
+automatic remediation.
 
 ## Stable and experimental surfaces
 
@@ -46,9 +47,11 @@ reports, catalogs, waiver files, check dates or software versions.
 
 ## CLI and CI decisions
 
-The stable command families are `init`, `scan check`, `scan normalize`, `report`,
-`waivers check|list|add`, `playbooks list|show|check`, `incident start`, `policy
-show` and `version`. Run a command with `--help` for its complete option list.
+The stable command families are `init`, `scan check`, `scan normalize`,
+`scan verify-outputs`, `report`, `waivers check|list|add`,
+`playbooks list|show|check`, `incident start`, `policy show` and `version`.
+`scan verify-outputs` was added in 1.1.0. Run a command with `--help` for its
+complete option list.
 
 | Result | Exit | Meaning |
 | --- | --- | --- |
@@ -90,6 +93,7 @@ the hook option in CI.
 | `secguard.rules/v1` | YAML catalog: `schema`, fallback type, secret types and detector rule mappings. Local overrides are merged only when selected explicitly. |
 | `secguard.policy-input/v1` | OPA snapshot: producer, check date, gate, expired waiver IDs and every finding with reconciled status and matching waiver IDs. |
 | `secguard.remediation/v1` | Active-only exchange: producer, repository, check date, gate, omitted waived count and bounded occurrence records. |
+| `secguard.outputs/v1` | Optional completion marker, added in 1.1.0: `complete`, the gate and the absolute local path, size and SHA-256 digest of each export. See [output safety](output-safety.md). |
 | DefectDojo Generic Findings Import | `type: secguard`, producer version, description and active findings. This uses the consumer's format, not a secguard schema identifier. |
 | SARIF 2.1.0 | Review output retaining active and waived findings; waived results carry external suppressions. |
 
@@ -172,18 +176,18 @@ repository review and access controls must protect policy changes.
 
 ## Supported environments and tested integrations
 
-The supported runtime matrix is Python 3.12, 3.13 and 3.14 on Linux, Windows and
-macOS. The unreleased candidate is also tested with Python 3.15. The package's
-Python floor is 3.12; a permissive package constraint does not establish support
-for future Python versions. Distribution is by versioned GitHub Release wheel and
-source archive. PyPI is outside the supported distribution channels.
+The supported runtime matrix is Python 3.12, 3.13, 3.14 and 3.15 on Linux, Windows
+and macOS. Python 3.15 was added in 1.1.0. The package's Python floor is 3.12; a
+permissive package constraint does not establish support for future Python
+versions. Distribution is by versioned GitHub Release wheel and source archive.
+PyPI is outside the supported distribution channels.
 
 | Producer or consumer | Tested version and scope |
 | --- | --- |
 | Gitleaks | 8.30.1, JSON array from `dir` |
 | TruffleHog | 3.101.0, JSON Lines from `filesystem` |
 | detect-secrets | 1.5.0, scan baseline JSON |
-| Betterleaks | 1.9.0, 1.x JSON array selected explicitly with `--format betterleaks`; 2.x reports, tested with 2.0.3, are read by the unreleased candidate only |
+| Betterleaks | 1.9.0, 1.x JSON array selected explicitly with `--format betterleaks`; from secguard 1.1.0 on, also 2.0.3, JSON and JSON Lines of file and Git scans |
 | OPA | 1.21.1 with the packaged Rego v1 example and reconciled input |
 | DefectDojo | 3.4.0 Generic Findings Import, with the documented matching and reimport settings |
 
@@ -211,19 +215,19 @@ database. Applying an import requires an explicit isolated SQLite file and
 Concurrent importers and production deployment require separate validation.
 The bridge does not post tracker issues or close remediation tasks.
 
-The unreleased candidate pins the clean consumer source, adds an import lock
-and replaces the experimental preview receipt with `secguard.hub-preview/v2`.
-See the Hub guide for source verification, installation and recovery. It does
-not promote Hub to stable support or change `secguard.remediation/v1`.
+Version 1.1.0 pins the clean consumer source, adds an import lock and replaces the
+experimental preview receipt with `secguard.hub-preview/v2`. See the Hub guide for
+source verification, installation and recovery. This does not promote Hub to
+stable support or change `secguard.remediation/v1`.
 
-## Unreleased additions
+## Added in 1.1.0
 
-The candidate adds opt-in completion manifests and metadata minimization;
-existing invocations, defaults, identity algorithms and stable schemas remain
-unchanged, except for the JSON Lines separator below. `scan verify-outputs`
-reports artifact completeness, including sets from a blocked check; it does not
-turn that check into a pass.
-See [output safety](output-safety.md) and the [metadata policy](metadata-policy.md).
+Version 1.1.0 adds opt-in completion markers and metadata minimization. Existing
+invocations, defaults, identity algorithms and stable schemas are unchanged, except
+for the results listed under [migration](#migrating-from-100-to-110).
+`scan verify-outputs` reports artifact completeness, including sets from a blocked
+check; it does not turn that check into a pass. See [output safety](output-safety.md)
+and the [metadata policy](metadata-policy.md).
 
 It also reads Betterleaks 2.x reports, which 1.0.0 rejects with `2`. Findings use
 the identity that `--format betterleaks` gives 1.x reports, except where 1.x kept a
@@ -231,9 +235,59 @@ the identity that `--format betterleaks` gives 1.x reports, except where 1.x kep
 This support was tested with reports captured from 2.0.3 on Windows; see
 [detector compatibility](detector-compatibility.md#betterleaks-2x).
 
-JSON Lines records now end only at a line feed. A report with U+0085 inside a
-value, which 1.0.0 rejects, is read. A file with two or more records separated by
-another character, which 1.0.0 reads, exits with `2`.
+## Migrating from 1.0.0 to 1.1.0
+
+No file needs conversion. CLI arguments, waiver and catalog files, schema
+identifiers, exit meanings and finding identities are retained. Version strings,
+versioned playbook links and generated CI references change to 1.1.0. These results
+are exceptions to the [policy for minor releases](#version-and-deprecation-policy):
+
+- A Betterleaks 2.x report, which 1.0.0 rejects with `2`, is read, so its findings
+  can block.
+- JSON Lines records end only at a line feed. A report with U+0085, U+2028 or U+2029
+  in free text, such as a commit author, or with a lone carriage return between JSON
+  tokens, which 1.0.0 rejects, is read. A file with two or more records separated by
+  another character, such as a lone carriage return, which 1.0.0 reads, exits with
+  `2`. CRLF files are still read.
+- An export is replaced instead of rewritten when that changes nobody's access. Other
+  hard links to it keep the previous content and, on macOS, an access control list
+  set on the export itself is lost. On Windows, the file takes the letter case of the
+  name you give. An export that has other hard links and must be written in place is
+  refused with `2`. See [output safety](output-safety.md).
+- On Windows, an existing export marked hidden or system, which 1.0.0 refuses with
+  `2`, is written.
+- `incident start --output` refuses a destination that is not a regular file, such as
+  `/dev/null`, as the other commands already did.
+- The error for an empty report says that the file is empty. Its exit code is the
+  same.
+- The experimental Hub bridge accepts only the source commit named in the
+  [Hub guide](remediation-hub.md), and its receipt is `secguard.hub-preview/v2`.
+
+To migrate:
+
+1. Preserve the 1.0.0 wheel, detector versions, policies and representative
+   sanitized reports so the previous environment can be reproduced.
+2. Install the versioned 1.1.0 wheel in a separate virtual environment using the
+   [README instructions](https://github.com/lucashgrifoni/secrets-hygiene-kit#install-110).
+   Update a composite Action reference to the reviewed 1.1.0 release commit. A CI file
+   that `secguard init` generated with 1.0.0 still installs 1.0.0: change `@v1.0.0` to
+   `@v1.1.0` in its install line. In the GitHub workflow, also remove `cache: "pip"` if
+   the repository has no `requirements.txt` or `pyproject.toml`, because
+   `actions/setup-python` stops the job there.
+3. Replay passing, blocking, malformed-input and expired-waiver cases with the
+   same reports, catalog, waivers and explicit `--today` date. Compare exit
+   status, classification, IDs, waiver applicability and exported decisions.
+4. Move a Betterleaks scanner to 2.x as a separate step. Auto-detection, the only
+   mode of the composite Action, reads 1.x findings as `gitleaks:` and 2.x findings
+   as `betterleaks:`. Their IDs change and `gitleaks:` waivers no longer match them;
+   waivers for a `secret-type:` keep matching. See
+   [detector compatibility](detector-compatibility.md#betterleaks-2x).
+
+For rollback, first remove `--output-manifest`, `--minimize-metadata` and
+`scan verify-outputs` from scripts, because 1.0.0 does not have them. Then reinstall
+the 1.0.0 wheel and restore the previous reference in the Action step or the generated
+CI file. 1.0.0 reads the canonical JSON that 1.1.0 writes, but not Betterleaks 2.x
+reports.
 
 ## Migrating from 0.5.0 to 1.0.0
 
@@ -246,7 +300,7 @@ the experimental Hub bridge is excluded from that commitment.
 1. Preserve the 0.5.0 wheel, detector versions, policies and representative
    sanitized reports so the previous environment can be reproduced.
 2. Install the versioned 1.0.0 wheel in a separate virtual environment using the
-   [README instructions](https://github.com/lucashgrifoni/secrets-hygiene-kit#install-100).
+   [README instructions](https://github.com/lucashgrifoni/secrets-hygiene-kit/blob/v1.0.0/README.md#install-100).
    Update a composite Action reference to the reviewed 1.0.0 release commit.
 3. Replay passing, blocking, malformed-input and expired-waiver cases with the
    same reports, catalog, waivers and explicit `--today` date. Compare exit

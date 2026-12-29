@@ -37,7 +37,8 @@ inputs, verification semantics and credential-canary redaction.
 
 ## Betterleaks 2.x
 
-Reading 2.x reports is unreleased; published 1.0.0 accepts the 1.x array only.
+Reading 2.x reports requires secguard 1.1.0 or later; 1.0.0 accepts the 1.x array
+only.
 The adapter follows the JSON Schema, writer source and migration notes published
 with [Betterleaks 2.0.3](https://github.com/betterleaks/betterleaks/tree/v2.0.3/docs).
 Its [corpus](https://github.com/lucashgrifoni/secrets-hygiene-kit/tree/main/tests/fixtures/betterleaks-2.0.3)
@@ -98,8 +99,10 @@ prefilter = '''attributes["path"] == "docs/v1...v2.env"'''
 useDefault = true
 ```
 
-Scan a repository with `betterleaks git .`. By default it skips changes made in a
-merge commit, such as a conflict resolution; add `--include=merges` to cover them.
+Scan a repository with `betterleaks git .`. It reads only the commits in the
+checkout, and `actions/checkout` fetches one unless you set `fetch-depth: 0`. By
+default it skips changes made in a merge commit, such as a conflict resolution; add
+`--include=merges` to cover them.
 A finding that the merge also carries can then get another ID. Unlike 1.x,
 `betterleaks fs .` also reads the `.git` folder, so it can report findings inside
 Git storage.

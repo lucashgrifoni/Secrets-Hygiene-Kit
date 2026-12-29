@@ -1,6 +1,6 @@
 # OPA and DefectDojo
 
-secguard 0.5.0 exports files for these consumers. Run the external tool separately,
+secguard exports files for these consumers. Run the external tool separately,
 with permissions appropriate to your environment. The CLI stays offline.
 
 ## OPA

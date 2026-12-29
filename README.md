@@ -5,8 +5,8 @@
 [![Scorecard](https://github.com/lucashgrifoni/secrets-hygiene-kit/actions/workflows/scorecard.yml/badge.svg?branch=main)](https://github.com/lucashgrifoni/secrets-hygiene-kit/actions/workflows/scorecard.yml)
 [![Documentation](https://github.com/lucashgrifoni/secrets-hygiene-kit/actions/workflows/deploy-github-pages.yml/badge.svg?branch=main)](https://github.com/lucashgrifoni/secrets-hygiene-kit/actions/workflows/deploy-github-pages.yml)
 
-[1.0.0](https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/tag/v1.0.0)
-· Python 3.12 / 3.13 / 3.14 · [Apache-2.0](LICENSE)
+[1.1.0](https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/tag/v1.1.0)
+· Python 3.12 / 3.13 / 3.14 / 3.15 · [Apache-2.0](LICENSE)
 
 **Turn secret-scanner reports into consistent CI decisions and response guidance.**
 
@@ -17,7 +17,7 @@ applies expiring exceptions and produces reports that reviewers can act on.
 Detection runs in your scanner. Credential changes remain with the authorized
 responder. secguard processes reports locally and never contacts a credential provider.
 
-[Install](#install-100) · [Quickstart](#quickstart) · [CLI](#cli-reference) ·
+[Install](#install-110) · [Quickstart](#quickstart) · [CLI](#cli-reference) ·
 [CI integration](#ci-integration) · [Documentation](#documentation)
 
 [Documentation site](https://lucashgrifoni.github.io/Secrets-Hygiene-Kit/) ·
@@ -39,7 +39,7 @@ exports. No credential provider is contacted; the example does not revoke or rot
 
 | Capability | Result |
 | --- | --- |
-| Normalize scanner reports | Canonical findings from Gitleaks, Betterleaks 1.x, TruffleHog and detect-secrets |
+| Normalize scanner reports | Canonical findings from Gitleaks, Betterleaks 1.x and 2.x, TruffleHog and detect-secrets |
 | Reprocess canonical JSON | Reapply the selected catalog and waiver policy to `secguard.findings/v1` input |
 | Combine detector evidence | Findings at the same type, path and line retain the strongest severity and every contributing rule |
 | Enforce exception policy | Expiring waivers, partial-scope notices and a blocking decision for expired waivers |
@@ -55,12 +55,12 @@ exports. No credential provider is contacted; the example does not revoke or rot
 The adapters also accept synthetic reports for testing. Files are written locally.
 Automatic PR publication requires explicit configuration in the composite action.
 
-## Install 1.0.0
+## Install 1.1.0
 
-Version **1.0.0** establishes the [stable 1.x contract](docs/compatibility.md)
-for the existing report-processing CLI. The supported runtime matrix is Linux,
-Windows and macOS with Python **3.12, 3.13 and 3.14**. Install the versioned
-wheel from [GitHub Releases](https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/tag/v1.0.0).
+Version **1.1.0** follows the [stable 1.x contract](docs/compatibility.md) for the
+report-processing CLI. The supported runtime matrix is Linux, Windows and macOS
+with Python **3.12, 3.13, 3.14 and 3.15**. Install the versioned wheel from
+[GitHub Releases](https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/tag/v1.1.0).
 
 Create a virtual environment:
 
@@ -71,18 +71,18 @@ python -m venv .venv
 ### Linux and macOS
 
 ```console
-.venv/bin/python -m pip install https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/download/v1.0.0/secrets_hygiene_kit-1.0.0-py3-none-any.whl
+.venv/bin/python -m pip install https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/download/v1.1.0/secrets_hygiene_kit-1.1.0-py3-none-any.whl
 .venv/bin/secguard version
 ```
 
 ### Windows
 
 ```console
-.\.venv\Scripts\python.exe -m pip install https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/download/v1.0.0/secrets_hygiene_kit-1.0.0-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/download/v1.1.0/secrets_hygiene_kit-1.1.0-py3-none-any.whl
 .\.venv\Scripts\secguard.exe version
 ```
 
-The version command prints `1.0.0`. In the examples below, replace `secguard`
+The version command prints `1.1.0`. In the examples below, replace `secguard`
 with `.venv/bin/secguard` on Linux/macOS or `.\.venv\Scripts\secguard.exe` on Windows,
 or activate that virtual environment first.
 
@@ -153,6 +153,8 @@ exceptions and troubleshooting.
 | `secguard scan normalize --input FILE [--input FILE]` | Combine reports and export canonical JSON without evaluating waivers |
 | `secguard report --input FILE [--input FILE]` | Render Markdown without a finding threshold |
 | `secguard scan check --input FILE --opa-input FILE --defectdojo FILE` | Export files for external OPA evaluation and DefectDojo import |
+| `secguard scan check --input FILE --json FILE --output-manifest FILE` | Write a completion marker after the selected exports |
+| `secguard scan verify-outputs --manifest FILE` | Check that every export named by a marker is present and unchanged |
 | `secguard policy show [--output FILE]` | Print or save the packaged Rego v1 policy |
 | `secguard waivers check\|list\|add` | Validate, inspect or add expiring exceptions |
 | `secguard playbooks list\|show\|check` | Inspect response guidance and review dates |
@@ -161,13 +163,12 @@ exceptions and troubleshooting.
 
 Run `secguard --help` or add `--help` to a command for its options.
 
-Version 0.5.0 includes multi-input normalization, output preflight and explicit
-detector-provenance labels. See [Changelog](CHANGELOG.md) for migration details.
-
-Version 1.0.0 retains those runtime behaviors and defines compatibility,
-deprecation, supported integrations and migration from 0.5.0 in the
-[1.x contract](docs/compatibility.md). The optional Hub Python bridge remains
-experimental; the remediation file exchange is stable.
+Version 1.1.0 reads Betterleaks 2.x reports and adds optional completion markers
+and metadata minimization. Version 1.0.0 defined compatibility, deprecation and
+supported integrations in the [1.x contract](docs/compatibility.md), which also
+covers migration. The optional Hub Python bridge remains experimental; the
+remediation file exchange is stable. See the [changelog](CHANGELOG.md) for every
+version.
 
 To combine reports without applying the waiver policy or severity gate:
 
@@ -185,9 +186,9 @@ The document is report data; it does not authenticate the detector's claims.
 
 Betterleaks 1.x reports resemble Gitleaks reports. Select `--format betterleaks`
 explicitly. To combine them with other producers, normalize that report first
-and combine its canonical output using `--format auto`. The unreleased candidate
-also detects Betterleaks 2.x reports; see
-[detector compatibility](docs/detector-compatibility.md#betterleaks-2x) for its
+and combine its canonical output using `--format auto`. Betterleaks 2.x reports
+are detected automatically; see
+[detector compatibility](docs/detector-compatibility.md#betterleaks-2x) for their
 conditions and limits.
 
 ## Waiver policy
@@ -206,16 +207,16 @@ waivers:
     path: tests/fixtures/**
     reason: "Synthetic detector fixture, not a credential."
     owner: appsec@example.invalid
-    expires_at: 2026-11-01
+    expires_at: YYYY-MM-DD
     approver: security-lead
 ```
 
-The date is an example. Choose a future expiry when creating a waiver.
+Replace `YYYY-MM-DD` with a future date.
 
 - `*` matches within a path segment; `**` can cross directories.
 - Expired waivers suppress nothing and block the gate, even without a matching finding.
 - New waivers added through the CLI must expire within 365 days. Expiries beyond
-  90 days produce a warning.
+  90 days produce a warning. `waivers add` rewrites the file without its comments.
 - Detector-scoped waivers must collectively cover every rule in a combined
   finding. Partial coverage leaves the finding active and produces a notice.
 - A canonical `secret-type:` scope covers that type across detectors and requires
@@ -231,14 +232,16 @@ Use the [waiver request template](docs/waiver-request-template.md) to document a
 
 The composite action installs secguard from the selected revision and evaluates
 existing reports. Add these steps after checking out your repository and installing
-a reviewed Gitleaks version. Use a reviewed commit to pin the action:
+a reviewed Gitleaks version. A Git scan reads only the commits in the checkout, and
+`actions/checkout` fetches one unless you set `fetch-depth: 0`. Use a reviewed commit
+to pin the action:
 
 ```yaml
 - name: Collect Gitleaks report
   run: gitleaks git --redact --exit-code 0 --report-format json --report-path gitleaks.json
 
 - name: Evaluate secret findings
-  uses: lucashgrifoni/secrets-hygiene-kit@v1.0.0 # pin the reviewed release commit in production
+  uses: lucashgrifoni/secrets-hygiene-kit@v1.1.0 # pin the reviewed release commit in production
   with:
     reports: gitleaks.json
     fail-on: high
@@ -254,9 +257,9 @@ The action skips individual missing paths and fails if no listed report exists.
 
 See [action.yml](action.yml) for inputs, output paths and the playbook freshness check.
 The `waivers` input follows the CLI contract: empty selects the optional default;
-a nonempty path is required. Normalize Betterleaks 1.x reports explicitly before
-passing their canonical output to the action. The 1.0.0 action does not read
-Betterleaks 2.x reports.
+a nonempty path is required. The action detects Betterleaks 2.x reports from 1.1.0
+on, but its default list has none: add the path to `reports`. Normalize Betterleaks
+1.x reports explicitly before passing their canonical output to it.
 
 To publish summaries, explicitly enable `publish-pr-comment` and configure a
 fixed `comment-repository` in a trusted same-repository PR job. The publisher
@@ -309,9 +312,10 @@ configuration and the treatment of severity changes.
 
 The packaged catalog maps reviewed detector rule identifiers to canonical
 secret types. Unmapped rules use a generic playbook and carry `mapping: fallback`.
-TruffleHog's `Verified: true` and Betterleaks' `ValidationStatus: valid` raise
-severity to Critical; they are claims imported
-from the detector report, without fresh verification by secguard.
+TruffleHog's `Verified: true` and a `valid` status from Betterleaks
+(`ValidationStatus` in 1.x, `analysis.status` in 2.x) raise severity to Critical;
+they are claims imported from the detector report, without fresh verification by
+secguard.
 
 The console labels it `verified=detector:true`; Markdown identifies the value
 as reported by the detector. `false` and missing values do not prove that a
@@ -363,11 +367,10 @@ For `check`, `report` and `normalize`, use destinations distinct from every
 scanner input, the selected waiver policy and the explicitly selected rule
 catalog. Each export also needs a separate destination. Conflicts, file aliases
 and invalid file/directory layouts exit with `2` before any export is written.
-The unreleased candidate stages output and replaces whole files; a later
-publication failure can still leave a mixed set. Optional completion markers
-make that set verifiable. See [output safety](docs/output-safety.md) for
-guarantees and recovery, and [metadata minimization](docs/metadata-policy.md)
-for the opt-in field policy. These options are not in the published 1.0.0 wheel.
+secguard prepares every export before it changes a file; a later publication
+failure can still leave a mixed set. Optional completion markers make that set
+verifiable. See [output safety](docs/output-safety.md) for guarantees and recovery,
+and [metadata minimization](docs/metadata-policy.md) for the opt-in field policy.
 
 Tests cover credential canaries, malformed payloads, terminal control characters,
 Markdown escaping, directory-aware waiver scope and linked output destinations.
@@ -387,7 +390,7 @@ severity suffixes; see the [migration notes](CHANGELOG.md#migration-notes).
 | [Detector compatibility](docs/detector-compatibility.md) | Fixed producer versions, fixture provenance and reproduction |
 | [Compatibility and support](docs/compatibility.md) | Stable 1.x interfaces, schema evolution, support and migration |
 | [OPA and DefectDojo](docs/integrations.md) | Offline file exports, policy evaluation and stable reimport |
-| [Output safety](docs/output-safety.md) | Per-file replacement, completion markers and failure recovery |
+| [Output safety](docs/output-safety.md) | How exports are written, completion markers and failure recovery |
 | [Metadata policy](docs/metadata-policy.md) | Opt-in prose minimization, preserved identity and disclosure limits |
 | [Changelog](CHANGELOG.md) | Release changes and migration notes |
 | [Project status](STATUS.md) | Current scope and known limitations |
