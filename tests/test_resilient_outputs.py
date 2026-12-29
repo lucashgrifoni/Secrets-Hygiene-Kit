@@ -310,19 +310,19 @@ def test_a_file_is_never_written_in_place_through_a_link(tmp_path, monkeypatch, 
 def test_a_link_that_has_to_be_written_in_place_is_refused_before_any_file_changes(
     tmp_path, monkeypatch
 ):
-    report, first, second = [tmp_path / name for name in ("input", "first", "second")]
+    report, first, second, marker = [
+        tmp_path / name for name in ("input", "first", "second", "manifest")
+    ]
     report.write_text("[]")
-    for path in (first, second):
-        path.write_text("old")
+    writing.write_outputs([(first, "old"), (second, "old")], manifest=marker)
     os.link(second, tmp_path / "other")
     monkeypatch.setattr(writing, "_replacement_keeps_access", lambda path, _: path != second)
-    result = CliRunner().invoke(
-        app,
-        ["scan", "check", "--input", str(report), "--json", str(first), "--sarif", str(second)],
-    )
+    exports = ["--json", str(first), "--sarif", str(second), "--output-manifest", str(marker)]
+    result = CliRunner().invoke(app, ["scan", "check", "--input", str(report), *exports])
     assert result.exit_code == 2
     assert f"link: {second.as_posix()}" in result.output
     assert [first.read_text(), second.read_text()] == ["old", "old"]
+    assert writing.verify_output_manifest(marker)["complete"] is True
 
 
 def test_a_marker_written_in_place_is_invalid_until_the_set_is_complete(tmp_path, monkeypatch):
@@ -479,7 +479,8 @@ def test_a_directory_where_files_never_change_gets_a_new_set(tmp_path, rights):
 
 
 @pytest.mark.parametrize(
-    "code", [errno.EPERM, errno.EBUSY, errno.ENOSYS, errno.ENOTSUP, errno.EXDEV]
+    "code",
+    [errno.EPERM, errno.EBUSY, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV],
 )
 def test_files_that_cannot_be_renamed_or_deleted_are_written_in_place(tmp_path, monkeypatch, code):
     """An append-only directory, a file mounted into a container, a mount without renames."""
@@ -511,6 +512,24 @@ def test_a_temporary_file_that_stays_does_not_fail_the_run(tmp_path, monkeypatch
     monkeypatch.setattr(writing.os, "replace", refuse)
     monkeypatch.setattr(Path, "unlink", refuse)
     monkeypatch.setattr(writing, "_write_in_place", refuse_temporary)
+    writing.write_outputs([(export, "new")], manifest=marker)
+    assert export.read_text() == "new"
+    assert writing.verify_output_manifest(marker)["complete"] is True
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_temporary_file_that_another_program_deletes_does_not_empty_the_export(
+    tmp_path, monkeypatch, exists
+):
+    """Linux and macOS allow it, and what is written to that file afterwards is lost."""
+    export, marker = tmp_path / "report.json", tmp_path / "manifest"
+    if exists:
+        writing.write_outputs([(export, "old")], manifest=marker)
+
+    def deleted(path, *, private):
+        return tmp_path / f".sg-{path.name}", (tmp_path / f"lost-{path.name}").open("x")
+
+    monkeypatch.setattr(writing, "_open_temporary", deleted)
     writing.write_outputs([(export, "new")], manifest=marker)
     assert export.read_text() == "new"
     assert writing.verify_output_manifest(marker)["complete"] is True
@@ -621,6 +640,31 @@ def test_an_error_names_the_requested_file_and_not_the_temporary_one(
     error = next(line for line in result.output.splitlines() if "Permission denied" in line)
     assert refused in error
     assert ".sg-" not in error
+
+
+def test_an_old_marker_that_cannot_be_invalidated_is_named_and_stays_valid(tmp_path, monkeypatch):
+    export, marker = tmp_path / "report.json", tmp_path / "manifest"
+    writing.write_outputs([(export, "old")], manifest=marker)
+
+    def refuse(_):
+        raise PermissionError(errno.EACCES, "mapped into memory by another program")
+
+    monkeypatch.setattr(writing, "_remove", refuse)
+    with pytest.raises(PermissionError) as error:
+        writing.write_outputs([(export, "new")], manifest=marker)
+    assert error.value.filename == str(marker)
+    assert export.read_text() == "old"
+    assert writing.verify_output_manifest(marker)["complete"] is True
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
+def test_an_error_keeps_the_code_that_windows_gives(tmp_path):
+    directory = tmp_path / "evidence"
+    export = directory / "new" / "report.json"
+    directory.mkdir()
+    with _rights_of_everyone(directory, "(RX)"), pytest.raises(PermissionError) as error:
+        writing.write_outputs([(export, "new")])
+    assert (error.value.winerror, error.value.filename) == (5, str(export))
 
 
 @pytest.mark.parametrize("gate", ["PASS", "BLOCK"])
