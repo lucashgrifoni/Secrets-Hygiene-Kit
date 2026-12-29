@@ -610,6 +610,7 @@ def test_a_protected_export_is_refused_and_named_before_any_file_changes(tmp_pat
     assert result.exit_code == 2, result.output
     assert (first.read_text(), kept.read_text()) == ("old one", "kept")
     assert "kept.sarif" in result.output
+    assert f"[Errno {errno.EACCES}]" in result.output
     assert not list(tmp_path.glob(".sg-*"))
 
 
@@ -640,6 +641,7 @@ def test_an_error_names_the_requested_file_and_not_the_temporary_one(
     error = next(line for line in result.output.splitlines() if "Permission denied" in line)
     assert refused in error
     assert ".sg-" not in error
+    assert "None" not in error
 
 
 def test_an_old_marker_that_cannot_be_invalidated_is_named_and_stays_valid(tmp_path, monkeypatch):
