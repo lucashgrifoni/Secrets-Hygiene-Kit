@@ -44,8 +44,10 @@ def _named(path: Path) -> Iterator[None]:
     try:
         yield
     except OSError as exc:
-        code = getattr(exc, "winerror", None)  # Windows shows its own code when there is one
-        raise OSError(exc.errno, exc.strerror, str(path), code) from exc
+        code = getattr(exc, "winerror", None)
+        # Windows has its own code for some errors. With None here, Python prints "WinError None".
+        windows = () if code is None else (code,)
+        raise OSError(exc.errno, exc.strerror, str(path), *windows) from exc
 
 
 def _open_file(path: Path, *, new: bool = False) -> IO[str]:
