@@ -186,6 +186,14 @@ def test_the_github_template_gate_has_no_skip_guard():
     assert "exit 1" in gate["run"]
 
 
+def test_the_github_template_runs_in_a_repository_without_python_files():
+    """setup-python stops when its pip cache finds no requirements.txt or pyproject.toml."""
+    workflow = yaml.safe_load(_template_text("github-actions-secguard.yml"))
+    steps = workflow["jobs"]["secguard"]["steps"]
+    [setup] = [step for step in steps if "actions/setup-python@" in step.get("uses", "")]
+    assert setup["with"] == {"python-version": "3.12"}
+
+
 def test_the_gitlab_template_fails_when_no_report_reached_it():
     pipeline = yaml.safe_load(_template_text("gitlab-ci-secguard.yml"))
     script = "\n".join(pipeline["secguard:gate"]["script"])

@@ -20,24 +20,38 @@ import os
 import re
 import secrets
 import stat
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import IO
 
 # How a system refuses to rename or delete a file: it is mounted into a container, open in
 # another program on Windows, in a directory that allows neither, or (EINVAL) a named data
-# stream of a Windows file.
-_CANNOT_MOVE = {errno.EBUSY, errno.EACCES, errno.EPERM, errno.EINVAL}
+# stream of a Windows file. The second line is for mounts without these operations.
+_CANNOT_MOVE = {
+    *(errno.EBUSY, errno.EACCES, errno.EPERM, errno.EINVAL),
+    *(errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV),
+}
 
 
 class UnsafeWriteError(Exception):
     """Raised for a linked, unusable, or conflicting output destination."""
 
 
+@contextmanager
+def _named(path: Path) -> Iterator[None]:
+    """Name the destination in an error, which can come from its temporary file."""
+    try:
+        yield
+    except OSError as exc:
+        raise OSError(exc.errno, exc.strerror, str(path)) from exc
+
+
 def _open_file(path: Path, *, new: bool = False) -> IO[str]:
     """Open a file for writing and keep its content, which mode "w" would drop.
 
-    A file that this creates is private to the account that runs secguard.
+    On Linux and macOS, a file that this creates is private to the account that
+    runs secguard.
     """
     # O_CREAT is there for existing files too: with it, Linux can refuse one that another
     # account left in a shared directory such as /tmp.
@@ -94,12 +108,21 @@ def _replacement_keeps_access(path: Path, temporary: Path) -> bool:
         return False
 
 
+def _opens_again(path: Path) -> bool:
+    """Tell whether a file that was just created can still be changed."""
+    try:
+        _open_file(path).close()
+    except OSError:
+        return False
+    return True
+
+
 def _stage_output(path: Path, content: str) -> Path | None:
     """Prepare a UTF-8 file that can replace the destination.
 
-    Return None when the destination has to be written in place: a replacement is
+    Return None when the destination has to be written directly: a replacement is
     a new file, and it would change who can open this one, or its directory
-    refuses new files.
+    refuses new files or any change to them.
     """
     assert_output_paths([path], [])
     exists = _stat_if_present(path) is not None
@@ -117,8 +140,12 @@ def _stage_output(path: Path, content: str) -> Path | None:
         raise
     try:
         with stream:
-            # Checked while the file is empty: more people could read the content there.
-            replaces = not exists or _replacement_keeps_access(path, temporary)
+            # Checked while the file is empty: more people could read the content there, or
+            # the directory could keep that copy, without a way to delete or empty it.
+            if exists:
+                replaces = _replacement_keeps_access(path, temporary)
+            else:
+                replaces = _opens_again(temporary)
             if replaces:
                 stream.write(content)
                 stream.flush()
@@ -132,12 +159,16 @@ def _stage_output(path: Path, content: str) -> Path | None:
     return None
 
 
+def _through_a_link(path: Path) -> UnsafeWriteError:
+    return UnsafeWriteError(f"refusing to write through a link: {path.as_posix()}")
+
+
 def _write_in_place(path: Path, content: str) -> None:
     """Write a file, unless the path leads to one with another name."""
     with _open_file(path) as stream:
         opened = os.fstat(stream.fileno())
         if opened.st_nlink > 1 or not os.path.samestat(opened, path.lstat()):
-            raise UnsafeWriteError(f"refusing to write through a link: {path.as_posix()}")
+            raise _through_a_link(path)
         stream.truncate(0)
         stream.write(content)
 
@@ -154,12 +185,12 @@ def _remove(path: Path) -> None:
 
 def _discard(temporary: Path) -> None:
     """Delete a temporary file. One that stays does not change the result of the run."""
-    with suppress(OSError):
+    with suppress(OSError, UnsafeWriteError):
         _remove(temporary)
 
 
 def _publish(path: Path, content: str, temporary: Path | None) -> None:
-    """Replace the destination, or write it in place when it cannot be replaced."""
+    """Replace the destination, or write it directly when it cannot be replaced."""
     if temporary is not None:
         try:
             os.replace(temporary, path)
@@ -167,8 +198,15 @@ def _publish(path: Path, content: str, temporary: Path | None) -> None:
         except OSError as exc:
             if exc.errno not in _CANNOT_MOVE:
                 raise
-        path.touch()  # like any new file, it follows the umask or its directory
-    _write_in_place(path, content)
+    try:
+        # Like any new file, it follows the umask or its directory. Nobody may be able to
+        # open it a second time, so it gets its content here.
+        stream = path.open("x", encoding="utf-8", newline="\n")
+    except FileExistsError:
+        _write_in_place(path, content)
+    else:
+        with stream:
+            stream.write(content)
 
 
 def write_outputs(
@@ -190,7 +228,8 @@ def write_outputs(
     staged: list[tuple[Path, str, Path | None]] = []
     try:
         for path, content in outputs:
-            staged.append((path, content, _stage_output(path, content)))
+            with _named(path):
+                staged.append((path, content, _stage_output(path, content)))
         if manifest is not None:
             payload = {
                 "schema": "secguard.outputs/v1",
@@ -206,19 +245,25 @@ def write_outputs(
                 ],
             }
             marker = json.dumps(payload, indent=2) + "\n"
-            staged.append((manifest, marker, _stage_output(manifest, marker)))
+            with _named(manifest):
+                staged.append((manifest, marker, _stage_output(manifest, marker)))
         # Recheck the whole set after directory creation and staging, before
         # invalidating a previous completion marker or publishing anything.
         assert_output_paths([path for path, _, _ in staged], [])
+        for path, _, temporary in staged:
+            information = _stat_if_present(path)
+            if temporary is None and information is not None and information.st_nlink > 1:
+                raise _through_a_link(path)
         if manifest is not None:
             _, _, replacement = staged[-1]
-            if replacement is None:  # it keeps its own access rules
-                _write_in_place(manifest, "")
-            else:
+            if replacement is not None:
                 _remove(manifest)
+            elif _stat_if_present(manifest) is not None:  # it keeps its own access rules
+                _write_in_place(manifest, "")
         for path, content, temporary in staged:
             assert_output_paths([path], [])
-            _publish(path, content, temporary)
+            with _named(path):
+                _publish(path, content, temporary)
     finally:
         for _, _, temporary in staged:
             if temporary is not None:

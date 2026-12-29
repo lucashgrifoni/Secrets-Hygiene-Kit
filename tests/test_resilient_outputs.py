@@ -23,18 +23,47 @@ from secguard.core import writing
 
 
 @pytest.mark.parametrize(
-    "error", [OSError("disk full"), PermissionError("denied"), KeyboardInterrupt()]
+    "error",
+    [OSError(errno.ENOSPC, "disk full"), OSError(errno.EACCES, "denied"), KeyboardInterrupt()],
 )
+@pytest.mark.parametrize("previous", [{"report.json": b"previous complete report"}, {}])
 def test_failed_flush_preserves_previous_destination_and_cleans_temporary(
-    tmp_path, monkeypatch, error
+    tmp_path, monkeypatch, error, previous
 ):
-    destination = tmp_path / "report.json"
-    destination.write_bytes(b"previous complete report")
-    monkeypatch.setattr(writing.os, "fsync", lambda *_: (_ for _ in ()).throw(error))
+    for name, content in previous.items():
+        (tmp_path / name).write_bytes(content)
+    flushed = []
+
+    def fail(descriptor):
+        flushed.append(os.fstat(descriptor).st_size)
+        raise error
+
+    monkeypatch.setattr(writing.os, "fsync", fail)
     with pytest.raises(type(error)):
-        writing.write_outputs([(destination, "new report")])
-    assert destination.read_bytes() == b"previous complete report"
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["report.json"]
+        writing.write_outputs([(tmp_path / "report.json", "new report")])
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == previous
+    assert flushed == [len("new report")]
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_file_that_already_has_the_temporary_name_is_not_used(tmp_path, monkeypatch, exists):
+    """Anybody who can write to the directory could prepare one, or a link to another file."""
+    export, prepared = tmp_path / "report.json", tmp_path / ".sg-0000000"
+    prepared.write_text("prepared")
+    if exists:
+        export.write_text("old")
+    monkeypatch.setattr(writing.secrets, "randbits", lambda _: 0)
+    with pytest.raises(FileExistsError, match=r"report\.json"):
+        writing.write_outputs([(export, "new")])
+    assert (prepared.read_text(), export.exists()) == ("prepared", exists)
+
+
+@pytest.mark.parametrize(("names", "gate"), [([], "PASS"), (["report.json"], "ERROR")])
+def test_a_marker_needs_an_export_and_a_decision(tmp_path, names, gate):
+    outputs = [(tmp_path / name, "new") for name in names]
+    with pytest.raises(writing.UnsafeWriteError, match="manifest requires"):
+        writing.write_outputs(outputs, manifest=tmp_path / "manifest", gate=gate)
+    assert not list(tmp_path.iterdir())
 
 
 def test_failed_staging_does_not_change_any_previous_artifact_or_marker(tmp_path, monkeypatch):
@@ -45,7 +74,7 @@ def test_failed_staging_does_not_change_any_previous_artifact_or_marker(tmp_path
 
     def fail_second(path, content):
         if path == second:
-            raise OSError("full disk while staging")
+            raise OSError(errno.ENOSPC, "full disk while staging")
         return original(path, content)
 
     monkeypatch.setattr(writing, "_stage_output", fail_second)
@@ -55,7 +84,7 @@ def test_failed_staging_does_not_change_any_previous_artifact_or_marker(tmp_path
     assert not list(tmp_path.glob(".sg-*"))
 
 
-@pytest.mark.parametrize("error", [PermissionError("destination busy"), KeyboardInterrupt()])
+@pytest.mark.parametrize("error", [OSError(errno.EIO, "disk error"), KeyboardInterrupt()])
 def test_interrupted_publication_invalidates_old_marker_and_keeps_files_whole(
     tmp_path, monkeypatch, error
 ):
@@ -82,9 +111,11 @@ def test_interrupted_publication_invalidates_old_marker_and_keeps_files_whole(
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows keeps no permission bits")
 @pytest.mark.parametrize("renames", [True, False])
-@pytest.mark.parametrize(("umask", "expected"), [(0o022, 0o644), (0o077, 0o600)])
+@pytest.mark.parametrize(
+    ("umask", "expected"), [(0o022, 0o644), (0o077, 0o600), (0o222, 0o444), (0o277, 0o400)]
+)
 def test_a_new_export_follows_the_umask(tmp_path, monkeypatch, umask, expected, renames):
-    """secguard also creates private files, but another account may have to read the export."""
+    """Another account may have to read the export, and nobody may be able to change it."""
     export, marker = tmp_path / "report.json", tmp_path / "manifest"
     if not renames:
 
@@ -197,18 +228,30 @@ def test_a_file_keeps_its_own_windows_access_rules(tmp_path, role, rules):
     assert _icacls(export) == own_rules
 
 
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows file attributes")
+@pytest.mark.parametrize("role", ["export", "marker"])
+def test_a_hidden_file_is_updated_and_stays_hidden(tmp_path, role):
+    export = tmp_path / "report.json"
+    export.write_text("old")
+    subprocess.run(["attrib", "+h", str(export)], check=True)
+    _update(export, role)
+    assert export.stat().st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN
+
+
 def test_a_file_that_would_be_open_to_others_never_gets_the_content(tmp_path, monkeypatch):
     """The new file follows its directory, where more people may read than in the export."""
-    export, sizes = tmp_path / "report.json", []
+    export, seen = tmp_path / "report.json", []
     export.write_text("old")
 
     def refuse(_, temporary):
-        sizes.append(temporary.stat().st_size)
+        seen.append(temporary.stat())
         return False
 
     monkeypatch.setattr(writing, "_replacement_keeps_access", refuse)
     writing.write_outputs([(export, "new")])
-    assert (export.read_text(), sizes) == ("new", [0])
+    assert (export.read_text(), [found.st_size for found in seen]) == ("new", [0])
+    if os.name != "nt":
+        assert stat.S_IMODE(seen[0].st_mode) == 0o600, "a reader could open it and wait"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no owner and group ids")
@@ -264,13 +307,31 @@ def test_a_file_is_never_written_in_place_through_a_link(tmp_path, monkeypatch, 
     assert other.read_text() == "kept"
 
 
+def test_a_link_that_has_to_be_written_in_place_is_refused_before_any_file_changes(
+    tmp_path, monkeypatch
+):
+    report, first, second = [tmp_path / name for name in ("input", "first", "second")]
+    report.write_text("[]")
+    for path in (first, second):
+        path.write_text("old")
+    os.link(second, tmp_path / "other")
+    monkeypatch.setattr(writing, "_replacement_keeps_access", lambda path, _: path != second)
+    result = CliRunner().invoke(
+        app,
+        ["scan", "check", "--input", str(report), "--json", str(first), "--sarif", str(second)],
+    )
+    assert result.exit_code == 2
+    assert f"link: {second.as_posix()}" in result.output
+    assert [first.read_text(), second.read_text()] == ["old", "old"]
+
+
 def test_a_marker_written_in_place_is_invalid_until_the_set_is_complete(tmp_path, monkeypatch):
     export, marker = tmp_path / "report.json", tmp_path / "manifest"
     writing.write_outputs([(export, "old")], manifest=marker)
     monkeypatch.setattr(writing, "_replacement_keeps_access", lambda path, _: path != marker)
 
     def fail(*_):
-        raise OSError("disk full")
+        raise OSError(errno.ENOSPC, "disk full")
 
     with monkeypatch.context() as failing:
         failing.setattr(writing.os, "replace", fail)
@@ -312,18 +373,27 @@ def test_a_file_that_another_program_has_open_is_updated(tmp_path, opened):
     assert not list(tmp_path.glob(".sg-*"))
 
 
-@pytest.mark.parametrize("refused", ["replace", "chmod"])
-def test_an_export_that_cannot_be_replaced_is_written_in_place(tmp_path, monkeypatch, refused):
-    """A file mounted into a container refuses replace; some mounts refuse chmod."""
-
-    def refuse(*_):
-        raise OSError(errno.EBUSY if refused == "replace" else errno.EPERM, "refused")
+@pytest.mark.parametrize(
+    ("owner", "refused", "code"),
+    [
+        (os, "replace", errno.EBUSY),  # a file mounted into a container
+        (writing, "_open_temporary", errno.EROFS),  # the same, in a read-only container
+        (Path, "chmod", errno.EPERM),  # some mounts
+    ],
+)
+def test_an_export_that_cannot_be_replaced_is_written_in_place(
+    tmp_path, monkeypatch, owner, refused, code
+):
+    def refuse(*_args, **_options):
+        raise OSError(code, "refused")
 
     export = tmp_path / "report.json"
     export.write_text("a longer previous report")
-    monkeypatch.setattr(writing.os if refused == "replace" else Path, refused, refuse)
+    same_file = export.stat()
+    monkeypatch.setattr(owner, refused, refuse)
     writing.write_outputs([(export, "new")])
     assert export.read_text() == "new"
+    assert os.path.samestat(export.stat(), same_file)
     assert not list(tmp_path.glob(".sg-*"))
 
 
@@ -386,9 +456,33 @@ def test_a_directory_that_refuses_to_rename_and_delete_files_gets_its_set(tmp_pa
             (directory / "report.json").unlink()
 
 
-@pytest.mark.parametrize("code", [errno.EPERM, errno.EBUSY])
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
+@pytest.mark.parametrize(
+    "rights",
+    [
+        ("(RX,WD,AD)", "(OI)(IO)(RX)"),  # everyone can add and read files
+        ("(X,WD,AD,S,RA)", "(OI)(IO)(RA,S)"),  # a drop box: everyone can only add files
+    ],
+)
+def test_a_directory_where_files_never_change_gets_a_new_set(tmp_path, rights):
+    directory = tmp_path / "evidence"
+    export, marker = directory / "report.json", directory / "manifest"
+    directory.mkdir()
+    with _rights_of_everyone(directory, *rights):
+        writing.write_outputs([(export, "first")], manifest=marker)
+        with pytest.raises(PermissionError):
+            writing.write_outputs([(export, "second")], manifest=marker)
+    assert export.read_text() == "first"
+    assert writing.verify_output_manifest(marker)["complete"] is True
+    leftovers = [path.stat().st_size for path in directory.glob(".sg-*")]
+    assert leftovers == [0, 0], "one for each file written, without its content"
+
+
+@pytest.mark.parametrize(
+    "code", [errno.EPERM, errno.EBUSY, errno.ENOSYS, errno.ENOTSUP, errno.EXDEV]
+)
 def test_files_that_cannot_be_renamed_or_deleted_are_written_in_place(tmp_path, monkeypatch, code):
-    """Linux refuses both in an append-only directory and for a file mounted into a container."""
+    """An append-only directory, a file mounted into a container, a mount without renames."""
 
     def refuse(*_args, **_options):
         raise OSError(code, "refused")
@@ -398,7 +492,10 @@ def test_files_that_cannot_be_renamed_or_deleted_are_written_in_place(tmp_path, 
     _write_and_update_a_set(tmp_path)
 
 
-def test_a_temporary_file_that_stays_does_not_fail_the_run(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "refusal", [PermissionError(errno.EACCES, "held"), writing.UnsafeWriteError("a link")]
+)
+def test_a_temporary_file_that_stays_does_not_fail_the_run(tmp_path, monkeypatch, refusal):
     """On Windows, another program can hold it so that it is not even emptied."""
     export, marker = tmp_path / "report.json", tmp_path / "manifest"
     write_in_place = writing._write_in_place
@@ -407,7 +504,9 @@ def test_a_temporary_file_that_stays_does_not_fail_the_run(tmp_path, monkeypatch
         raise PermissionError(errno.EACCES, "held by another program")
 
     def refuse_temporary(path, content):
-        (refuse if path.name.startswith(".sg-") else write_in_place)(path, content)
+        if path.name.startswith(".sg-"):
+            raise refusal
+        write_in_place(path, content)
 
     monkeypatch.setattr(writing.os, "replace", refuse)
     monkeypatch.setattr(Path, "unlink", refuse)
@@ -495,22 +594,99 @@ def test_a_protected_export_is_refused_and_named_before_any_file_changes(tmp_pat
     assert not list(tmp_path.glob(".sg-*"))
 
 
+@pytest.mark.parametrize("step", ["_open_temporary", "_publish"])
+@pytest.mark.parametrize(
+    ("command", "options", "refused"),
+    [
+        ("check", {"--json": "report.json", "--output-manifest": "marker.json"}, "report.json"),
+        ("check", {"--json": "report.json", "--output-manifest": "marker.json"}, "marker.json"),
+        ("normalize", {"--output": "report.json"}, "report.json"),
+    ],
+)
+def test_an_error_names_the_requested_file_and_not_the_temporary_one(
+    tmp_path, monkeypatch, step, command, options, refused
+):
+    report, original = tmp_path / "input", getattr(writing, step)
+    report.write_text("[]")
+
+    def fail(path, *args, **more):
+        if path.name == refused:
+            raise PermissionError(errno.EACCES, "Permission denied", str(tmp_path / ".sg-0123456"))
+        return original(path, *args, **more)
+
+    monkeypatch.setattr(writing, step, fail)
+    arguments = [part for name, file in options.items() for part in (name, str(tmp_path / file))]
+    result = CliRunner().invoke(app, ["scan", command, "--input", str(report), *arguments])
+    assert result.exit_code == 2
+    error = next(line for line in result.output.splitlines() if "Permission denied" in line)
+    assert refused in error
+    assert ".sg-" not in error
+
+
 @pytest.mark.parametrize("gate", ["PASS", "BLOCK"])
 def test_marker_checks_exact_utf8_bytes_and_detects_a_stale_or_modified_set(tmp_path, gate):
     artifact, marker = tmp_path / "report", tmp_path / "manifest"
     writing.write_outputs([(artifact, "ação\nअभ्यास\n")], manifest=marker, gate=gate)
     result = writing.verify_output_manifest(marker)
     assert result["gate"] == gate
-    assert result["artifacts"][0]["bytes"] == len(artifact.read_bytes())
-    artifact.write_bytes(b"modified by a later run")
+    content = artifact.read_bytes()
+    assert result["artifacts"][0]["bytes"] == len(content)
+    for changed in (b"modified by a later run", content.swapcase()):
+        artifact.write_bytes(changed)
+        with pytest.raises(writing.UnsafeWriteError, match="incomplete"):
+            writing.verify_output_manifest(marker)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    ["{}", "[]", "null", '{"gate": []}', "\xff", pytest.param("[" * 100_000, id="too deep")],
+)
+def test_untrusted_marker_fails_closed(tmp_path, payload):
+    marker = tmp_path / "manifest"
+    marker.write_text(payload, encoding="utf-8")
+    with pytest.raises(writing.UnsafeWriteError):
+        writing.verify_output_manifest(marker)
+
+
+@pytest.mark.parametrize(
+    ("part", "field", "value"),
+    [
+        ("marker", "schema", "secguard.outputs/v2"),
+        ("marker", "complete", 1),
+        ("marker", "gate", "ERROR"),
+        ("marker", "note", "an unknown field"),
+        ("marker", "artifacts", []),
+        ("artifact", "path", "report"),  # it exists, but the path is not absolute
+        ("artifact", "bytes", True),  # equal to 1, the size of the report
+        ("artifact", "note", "an unknown field"),
+    ],
+)
+def test_a_marker_with_one_wrong_field_is_refused(tmp_path, monkeypatch, part, field, value):
+    monkeypatch.chdir(tmp_path)
+    export, marker = tmp_path / "report", tmp_path / "manifest"
+    writing.write_outputs([(export, "x")], manifest=marker)
+    document = writing.verify_output_manifest(marker)
+    (document if part == "marker" else document["artifacts"][0])[field] = value
+    marker.write_text(json.dumps(document))
     with pytest.raises(writing.UnsafeWriteError, match="incomplete"):
         writing.verify_output_manifest(marker)
 
 
-@pytest.mark.parametrize("payload", ["{}", "[]", "null", '{"gate": []}', "\xff", "{" * 2000])
-def test_untrusted_marker_fails_closed(tmp_path, payload):
-    marker = tmp_path / "manifest"
-    marker.write_text(payload, encoding="utf-8")
+@pytest.mark.parametrize("problem", ["repeated file", "too long", "link"])
+def test_a_marker_that_is_right_field_by_field_can_still_be_refused(tmp_path, problem):
+    export, marker = tmp_path / "report", tmp_path / "manifest"
+    writing.write_outputs([(export, "x")], manifest=marker)
+    document = writing.verify_output_manifest(marker)
+    if problem == "repeated file":
+        document["artifacts"] *= 2
+    elif problem == "link":
+        export.rename(tmp_path / "moved")
+        try:
+            export.symlink_to(tmp_path / "moved")
+        except OSError as exc:
+            pytest.skip(f"cannot create symbolic links: {exc}")
+    padding = " " * (1024 * 1024) if problem == "too long" else ""
+    marker.write_text(json.dumps(document) + padding)
     with pytest.raises(writing.UnsafeWriteError):
         writing.verify_output_manifest(marker)
 
@@ -583,7 +759,7 @@ def test_real_partial_write_failure_never_truncates_the_previous_report(tmp_path
         def write(self, value):
             self.stream.write(value[:5])
             self.stream.flush()
-            raise OSError("simulated disk exhaustion after partial write")
+            raise OSError(errno.ENOSPC, "simulated disk exhaustion after partial write")
 
     def failing_open(file, mode="r", *args, **kwargs):
         stream = original(file, mode, *args, **kwargs)
