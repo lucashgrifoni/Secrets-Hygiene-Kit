@@ -44,7 +44,8 @@ def _named(path: Path) -> Iterator[None]:
     try:
         yield
     except OSError as exc:
-        raise OSError(exc.errno, exc.strerror, str(path)) from exc
+        code = getattr(exc, "winerror", None)  # Windows shows its own code when there is one
+        raise OSError(exc.errno, exc.strerror, str(path), code) from exc
 
 
 def _open_file(path: Path, *, new: bool = False) -> IO[str]:
@@ -111,7 +112,8 @@ def _replacement_keeps_access(path: Path, temporary: Path) -> bool:
 def _opens_again(path: Path) -> bool:
     """Tell whether a file that was just created can still be changed."""
     try:
-        _open_file(path).close()
+        # Without O_CREAT: a file that another program deleted must not come back empty.
+        os.close(os.open(path, os.O_WRONLY))
     except OSError:
         return False
     return True
@@ -256,10 +258,11 @@ def write_outputs(
                 raise _through_a_link(path)
         if manifest is not None:
             _, _, replacement = staged[-1]
-            if replacement is not None:
-                _remove(manifest)
-            elif _stat_if_present(manifest) is not None:  # it keeps its own access rules
-                _write_in_place(manifest, "")
+            with _named(manifest):
+                if replacement is not None:
+                    _remove(manifest)
+                elif _stat_if_present(manifest) is not None:  # it keeps its own access rules
+                    _write_in_place(manifest, "")
         for path, content, temporary in staged:
             assert_output_paths([path], [])
             with _named(path):
