@@ -13,7 +13,7 @@ checks without path filters.
 | `security-ci-cd.yml` | `.github/workflows/security-ci-cd.yml` | Semgrep and Python CodeQL cover SAST; pip-audit and Trivy cover resolved dependencies; Gitleaks and Trivy cover secrets; zizmor and actionlint cover Actions. |
 | `scorecard.yml` | `.github/workflows/scorecard.yml` | Posture analysis and policy checks run on PRs with repository contents access. Authenticated publication runs only from the default branch or repository events. |
 | `deploy-github-pages.yml` | `.github/workflows/deploy-github-pages.yml` | MkDocs builds the existing CLI documentation. Deployment uses the protected `github-pages` environment on main. |
-| `dependabot.yml` | `.github/dependabot.yml` | Weekly updates cover Actions, Python project dependencies and the locked CI packages. No automatic merge. |
+| `dependabot.yml` | `.github/dependabot.yml` | Weekly updates cover Actions, also those in the packaged starter workflow, Python project dependencies and the locked CI packages. No automatic merge. |
 
 Snyk Code and Open Source jobs require a Snyk account and token. This repository
 does not have that credential, so the adapted pipeline uses Semgrep/CodeQL and
@@ -31,7 +31,8 @@ targets and required gates in the same PR.
 - CodeQL uses Python's security-extended suite. A separate SARIF gate blocks
   security scores of 4.0 or higher, and warnings/errors without a security score.
   Uploading SARIF alone does not satisfy this gate.
-- pip-audit blocks reported advisories and collection failures. Trivy blocks
+- pip-audit and Trivy read every package in `requirements/`, also those that Linux does
+  not install. pip-audit blocks reported advisories and collection failures. Trivy blocks
   MEDIUM, HIGH, CRITICAL and UNKNOWN severities, including advisories with no
   available fix. Its inventory must contain resolved packages.
 - Gitleaks examines all branches and tags with complete Git history. Trivy examines the source tree.
@@ -71,15 +72,17 @@ requires that job to succeed.
 
 Actions are pinned to full commit SHAs. Gitleaks 8.30.1, Trivy 0.75.0 and
 actionlint 1.7.12 archives are checked against their recorded SHA-256 before
-execution. Semgrep is pinned to 1.179.0; the versions of zizmor, pip-audit and
+execution. Semgrep is pinned to 1.190.0; the versions of zizmor, pip-audit and
 MkDocs are in `requirements/`. Semgrep's registry rules and vulnerability
 databases are fetched at run time and can change; each run preserves its reports.
 
 CI installs Python packages from the files in `requirements/`. They record the
 version and SHA-256 of every package, including indirect dependencies, and pip
 refuses anything else or a package that would have to be built. The checkout is
-installed by itself and built with the locked setuptools. Three installs are not
-locked:
+installed by itself and built with the locked setuptools. The composite Action installs
+`requirements/action.txt` in the same way in the workflows that call it, so a fix in one
+of these packages reaches the callers with the next secguard release. Two installs are
+not locked:
 
 - Semgrep has a fixed version, but its dependencies do not. Semgrep 1.190.0 still
   requires `mcp` 1.29.0 and `wcmatch` 8, which have published advisories and no fix
@@ -87,7 +90,11 @@ locked:
   no exception for known vulnerabilities.
 - The clean installation checks download build and runtime dependencies, as a user's
   installation does.
-- The composite Action does the same in the workflows that call it.
+
+The job that makes the release files runs none of these. It resolves the runtime
+dependencies with a pip dry run, which reads the metadata of wheels and runs no package.
+The CLI matrix then installs the files and runs them. Provenance selects the files by
+artifact ID, because any job of a run can replace an artifact by name.
 
 Scan jobs receive permission to read repository contents. SARIF publication has a separate write
 permission and consumes artifacts from the same run. PR publication is restricted

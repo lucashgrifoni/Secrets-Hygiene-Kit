@@ -260,6 +260,12 @@ to pin the action:
     fail-on: high
 ```
 
+After version 1.1.0, the action installs the package versions and hashes recorded in
+that commit; 1.1.0 installs the newest versions. They replace the ones already
+installed in the same Python, so give secguard its own job. The recorded versions make
+the step fail if your Python package index does not have the same files, or if a pip
+constraint asks for another version.
+
 The action's default outputs are `secguard.sarif`, `secguard-report.md` and
 `secguard-comment.md`.
 Provide multiple reports as one path per line; paths may contain spaces.

@@ -1,0 +1,11 @@
+# What the composite Action installs in the workflows that call it.
+--only-binary :all:
+
+# Requirements of pyproject.toml.
+pydantic
+PyYAML
+typer
+
+# Build backend of the project.
+setuptools
+wheel

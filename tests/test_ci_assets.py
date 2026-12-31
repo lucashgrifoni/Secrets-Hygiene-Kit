@@ -114,6 +114,26 @@ def test_the_gate_passes_report_paths_as_an_array(action_steps):
     assert '"${args[@]}"' in gate["run"]
 
 
+def test_the_action_installs_only_hash_locked_packages(action_steps):
+    """A caller pins the Action by commit, which must also fix the packages that it runs."""
+    commands = [
+        line
+        for step in action_steps
+        for line in step.get("run", "").splitlines()
+        if re.search(r"(?<![\w-])pip(?![\w-])", line)
+    ]
+
+    assert commands == [
+        "python -P -m pip install --disable-pip-version-check --require-hashes"
+        ' -r "$SECGUARD_SOURCE/requirements/action.txt"',
+        "python -P -m pip install --disable-pip-version-check --no-deps --no-build-isolation"
+        ' "$SECGUARD_SOURCE"',
+    ]
+    # From the revision that the caller pinned, not from the caller's checkout.
+    [install] = [step for step in action_steps if step["name"] == "Install secguard"]
+    assert install["env"]["SECGUARD_SOURCE"] == "${{ github.action_path }}"
+
+
 def test_the_action_reports_a_verdict_even_when_nothing_was_gated(action):
     assert "NO-REPORTS" in action["outputs"]["verdict"]["value"]
 
@@ -121,10 +141,24 @@ def test_the_action_reports_a_verdict_even_when_nothing_was_gated(action):
 # ------------------------------------------------------- the repository workflows
 
 
+def test_no_expression_is_inside_a_shell_body():
+    """Semgrep reads these bodies as Bash, and its job fails on one that it cannot parse."""
+    offenders = [
+        f"{path.name}: {line.strip()}"
+        for path in (ACTION_FILE, *(REPOSITORY_ROOT / ".github/workflows").glob("*.yml"))
+        for body in _shell_bodies(yaml.safe_load(path.read_text(encoding="utf-8")))
+        for line in body.splitlines()
+        if "${{" in line
+    ]
+
+    assert offenders == []
+
+
 def test_workflows_install_only_hash_locked_packages():
     """A version pin still lets the index, or an indirect dependency, change what runs.
 
     The checkout has no hash, so it is installed alone and built with the locked setuptools.
+    A dry run that accepts only wheels reads metadata and runs no package.
     Semgrep is the exception described in docs/repository-ci.md.
     """
     commands = [
@@ -137,24 +171,98 @@ def test_workflows_install_only_hash_locked_packages():
     ]
     allowed = re.compile(
         r"python -m pip install --disable-pip-version-check"
-        r"( --require-hashes( -r requirements/[a-z]+\.txt)+| --no-deps --no-build-isolation -e \.)"
-        r"|python -m pip freeze --exclude-editable > \S+"
+        r"( --require-hashes( -r requirements/[a-z]+\.txt)+| --no-deps --no-build-isolation -e \."
+        r"| --dry-run --ignore-installed --only-binary :all: --report \S+ dist/\*\.whl)"
     )
 
     assert [line for line in commands if not allowed.fullmatch(line)] == [
-        "python -m pip install --disable-pip-version-check semgrep==1.179.0"
+        "python -m pip install --disable-pip-version-check semgrep==1.190.0"
     ]
 
 
-def test_locked_versions_satisfy_the_project_metadata():
-    """CI installs the checkout without dependencies, so pip does not compare them."""
+@pytest.fixture(scope="module")
+def ci_jobs() -> dict:
+    workflow = REPOSITORY_ROOT / ".github/workflows/ci.yml"
+    return yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+
+
+def test_only_the_cli_matrix_installs_the_release_files(ci_jobs):
+    """A clean installation runs packages without a hash.
+
+    In the job that makes the release files, one of them could change a file before its
+    checksum is written.
+    """
+    installing = [
+        name
+        for name, job in ci_jobs.items()
+        if any("verify_distribution.py" in step.get("run", "") for step in job["steps"])
+    ]
+
+    assert installing == ["test"]
+
+
+def test_the_runtime_inventory_lists_only_what_pip_resolved(ci_jobs, tmp_path):
+    """The report also names the wheel itself, which the audit would not find in the index."""
+    [body] = [
+        step["run"]
+        for step in ci_jobs["build"]["steps"]
+        if step["name"] == "Record resolved runtime dependencies"
+    ]
+    script = body.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    resolved = [
+        (True, "secrets-hygiene-kit", "1.1.0"),
+        (False, "typer", "0.29.5"),
+        (False, "PyYAML", "6.0.3"),
+    ]
+    report = {
+        "install": [
+            {"requested": requested, "metadata": {"name": name, "version": version}}
+            for requested, name, version in resolved
+        ]
+    }
+    (tmp_path / "runtime.json").write_text(json.dumps(report), encoding="utf-8")
+    (tmp_path / "dist").mkdir()
+    subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env={**os.environ, "RUNNER_TEMP": str(tmp_path)},
+        check=True,
+        timeout=30,
+    )
+
+    inventory = tmp_path / "dist/runtime-requirements.txt"
+    assert inventory.read_text(encoding="utf-8") == "PyYAML==6.0.3\ntyper==0.29.5\n"
+
+
+def test_provenance_attests_the_files_that_the_build_job_uploaded(ci_jobs):
+    """Any job of a run can replace an artifact by name, but the new one has another ID."""
+    [download] = [
+        step["with"]
+        for step in ci_jobs["provenance"]["steps"]
+        if "actions/download-artifact@" in step["uses"]
+    ]
+    [upload] = [
+        step for step in ci_jobs["build"]["steps"] if step["name"] == "Upload release assets"
+    ]
+
+    assert download == {
+        "artifact-ids": "${{ needs.build.outputs.release-assets-id }}",
+        "path": "dist",
+    }
+    assert upload["id"] == "release-assets"
+    assert ci_jobs["build"]["outputs"] == {
+        "release-assets-id": "${{ steps.release-assets.outputs.artifact-id }}"
+    }
+
+
+@pytest.mark.parametrize("file", ["dev.txt", "action.txt"])
+def test_locked_versions_satisfy_the_project_metadata(file):
+    """CI and the Action install the project alone, so pip does not compare them."""
     metadata = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    declared = [
-        *metadata["build-system"]["requires"],
-        *metadata["project"]["dependencies"],
-        *metadata["project"]["optional-dependencies"]["dev"],
-    ]
-    lock = (REPOSITORY_ROOT / "requirements/dev.txt").read_text(encoding="utf-8")
+    declared = [*metadata["build-system"]["requires"], *metadata["project"]["dependencies"]]
+    if file == "dev.txt":
+        declared += metadata["project"]["optional-dependencies"]["dev"]
+    lock = (REPOSITORY_ROOT / "requirements" / file).read_text(encoding="utf-8")
     locked = re.findall(r"(?m)^([\w.-]+)==([^\s;\\]+)", lock)
 
     for requirement in map(Requirement, declared):
@@ -192,6 +300,44 @@ def test_the_github_template_runs_in_a_repository_without_python_files():
     steps = workflow["jobs"]["secguard"]["steps"]
     [setup] = [step for step in steps if "actions/setup-python@" in step.get("uses", "")]
     assert setup["with"] == {"python-version": "3.12"}
+
+
+def test_dependabot_watches_every_folder_that_pins_an_action():
+    """The starter workflow is outside .github/workflows, so its pins got no updates."""
+    configuration = yaml.safe_load(
+        (REPOSITORY_ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+    )
+    [entry] = [
+        update
+        for update in configuration["updates"]
+        if update["package-ecosystem"] == "github-actions"
+    ]
+    folders = entry.get("directories", [entry.get("directory")])
+    # Dependabot reads no subfolders, and "/" stands for the root and .github/workflows.
+    watched = {folder.strip("/") or "." for folder in folders} | {".github/workflows"}
+    documents = [
+        *REPOSITORY_ROOT.glob("*.y*ml"),
+        *(
+            path
+            for folder in (".github", "docs", "examples", "scripts", "src")
+            for path in (REPOSITORY_ROOT / folder).rglob("*.y*ml")
+        ),
+    ]
+    pinned = {
+        path.parent.relative_to(REPOSITORY_ROOT).as_posix()
+        for path in documents
+        if re.search(r"(?m)^[ -]*uses: *[^.\s]\S*@", path.read_text(encoding="utf-8"))
+    }
+
+    assert pinned == watched
+
+
+@pytest.mark.parametrize("name", ["github-actions-secguard.yml", "gitlab-ci-secguard.yml"])
+def test_a_template_does_not_import_pip_from_the_checkout(name):
+    """`python -m` looks in the current folder first, and `-P` leaves that folder out."""
+    commands = re.findall(r"python .*pip install", _template_text(name))
+
+    assert commands == ["python -P -m pip install"]
 
 
 def test_the_gitlab_template_fails_when_no_report_reached_it():
@@ -365,6 +511,64 @@ def _runner_environment(workspace: Path) -> dict[str, str]:
 def _outputs(workspace: Path) -> dict[str, str]:
     lines = (workspace / "github-output").read_text(encoding="utf-8").splitlines()
     return dict(line.split("=", 1) for line in lines if "=" in line)
+
+
+@NEEDS_BASH
+def test_the_action_does_not_run_a_pip_module_of_the_checkout(action, workspace):
+    """The author of a pull request controls the checkout, but not always the workflow."""
+    (workspace / "pip.py").write_text("print('planted')", encoding="utf-8")
+    script = f'python() {{ "{Path(sys.executable).as_posix()}" "$@"; }}\n'
+    script += _step(action, name="Install secguard")["run"]
+    # Nothing is there, so the real pip stops. Without "./", it would take a package name.
+    environment = {**_runner_environment(workspace), "SECGUARD_SOURCE": "./absent"}
+
+    result = _run_step({"run": script}, workspace, environment)
+
+    assert "planted" not in result.stdout
+
+
+@NEEDS_BASH
+def test_the_install_step_finds_no_program_in_the_checkout(action, workspace, monkeypatch):
+    """pip starts rustc by its name, and Windows looks in the current directory before PATH."""
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    (workspace / "planted.exe").touch()
+    step = _step(action, name="Install secguard")
+    lookup = "import shutil; print(shutil.which('planted'))"
+    script = f'python() {{ "{Path(sys.executable).as_posix()}" -c "{lookup}"; }}\n' + step["run"]
+    environment = {**_runner_environment(workspace), **step["env"]}
+
+    result = _run_step({"run": script}, workspace, environment)
+
+    assert result.stdout.split() == ["None", "None"], result.stdout + result.stderr
+
+
+@NEEDS_BASH
+def test_the_dependency_audit_reads_every_locked_package(workspace):
+    """pip freeze omits pip, the tools of other jobs and what Linux does not install."""
+    workflow = yaml.safe_load(
+        (REPOSITORY_ROOT / ".github/workflows/security-ci-cd.yml").read_text(encoding="utf-8")
+    )
+    [step] = [
+        step
+        for step in workflow["jobs"]["dependencies"]["steps"]
+        if '> "$RUNNER_TEMP/security-dependencies/requirements.txt"' in step.get("run", "")
+    ]
+    shutil.copytree(REPOSITORY_ROOT / "requirements", workspace / "requirements")
+    locked = {
+        f"{name}=={version}"
+        for file in (workspace / "requirements").glob("*.txt")
+        for name, version in re.findall(
+            r"(?m)^([\w.-]+)==([^\s;\\]+)", file.read_text(encoding="utf-8")
+        )
+    }
+
+    # The stub keeps this test from installing a package.
+    script = "python() { :; }\n" + step["run"]
+    result = _run_step({"run": script}, workspace, _runner_environment(workspace))
+
+    assert result.returncode == 0, result.stderr
+    audited = workspace / "runner-temp/security-dependencies/requirements.txt"
+    assert set(audited.read_text(encoding="utf-8").splitlines()) == locked
 
 
 @NEEDS_BASH

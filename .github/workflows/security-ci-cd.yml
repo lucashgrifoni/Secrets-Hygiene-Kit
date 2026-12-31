@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install Semgrep
-        run: python -m pip install --disable-pip-version-check semgrep==1.179.0
+        run: python -m pip install --disable-pip-version-check semgrep==1.190.0
       - name: Scan Python source, scripts, action and workflows
         run: |
           mkdir -p reports
@@ -132,11 +132,16 @@ jobs:
       - name: Install the locked runtime, contributor and documentation dependencies
         run: |
           python -m pip install --disable-pip-version-check --require-hashes -r requirements/dev.txt -r requirements/docs.txt
+      # pip freeze omits pip, the tools of other jobs and what Linux does not install.
+      # The list has no markers, because the audits would skip those packages too.
+      - name: List every locked package
+        run: |
+          set -o pipefail
           mkdir -p reports "$RUNNER_TEMP/security-dependencies"
-          python -m pip freeze --exclude-editable > "$RUNNER_TEMP/security-dependencies/requirements.txt"
-      - name: Audit the installed dependency environment
+          grep -oh '^[[:alnum:]][^ ;]*' requirements/*.txt | sort -u > "$RUNNER_TEMP/security-dependencies/requirements.txt"
+      - name: Audit every locked package
         run: >-
-          python -m pip_audit --requirement "${{ runner.temp }}/security-dependencies/requirements.txt"
+          python -m pip_audit --requirement "$RUNNER_TEMP/security-dependencies/requirements.txt"
           --strict --no-deps --disable-pip --progress-spinner off
           --format json --output reports/pip-audit.json
       - name: Trivy audit of resolved dependencies, including unfixed advisories

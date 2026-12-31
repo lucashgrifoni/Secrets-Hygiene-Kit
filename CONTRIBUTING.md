@@ -20,9 +20,10 @@ uv pip compile --universal --python-version 3.12 --generate-hashes --emit-build-
 
 uv keeps the versions that are already in the `.txt` file. To move one of them, for
 example after changing a range in `pyproject.toml`, add `--upgrade-package NAME`. Add
-a new requirement to `dev.in` first. One job installs `dev.txt` and `docs.txt`
-together, so the packages that they share need the same version. If a Dependabot
-security update rewrites a file for a single platform, run the command again.
+a new requirement to `dev.in` first, and a runtime requirement of the package to
+`action.in` too. CI audits all the `.txt` files as one list, so a package that they
+share needs the same version in each of them. If a Dependabot security update rewrites
+a file for a single platform, run the command again.
 
 ## Development boundaries
 

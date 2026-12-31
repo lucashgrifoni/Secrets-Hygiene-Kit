@@ -7,11 +7,12 @@
 #     - local: '.gitlab/secguard.gitlab-ci.yml'
 
 # Install the GitHub release revision reviewed by your team. The image needs
-# Git; dependencies still come from the configured Python package index.
+# Git; dependencies still come from the configured Python package index. Without
+# -P, a pip.py in the checkout would run in place of pip.
 .secguard_base:
   image: python:3.12
   before_script:
-    - python -m pip install --no-cache-dir "git+https://github.com/lucashgrifoni/secrets-hygiene-kit@v1.1.0"
+    - python -P -m pip install --no-cache-dir "git+https://github.com/lucashgrifoni/secrets-hygiene-kit@v1.1.0"
 
 secguard:waivers:
   extends: .secguard_base
