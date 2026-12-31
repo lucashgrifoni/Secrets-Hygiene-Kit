@@ -1,7 +1,10 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      # The starter workflow. "/" covers only .github/workflows and action.yml.
+      - /src/secguard/templates
     schedule:
       interval: weekly
       day: monday

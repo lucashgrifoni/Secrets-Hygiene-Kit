@@ -58,9 +58,19 @@ Some files and paths that 1.0.0 and 1.1.0 accepted now exit with `2`.
   `betterleaks validate --jsonl` placed before a clean scan passed the gate with a live
   credential in it. Automatic detection refused that file, but not one that starts with
   a finding. Fields that secguard does not know are still ignored.
+- Run pip with `python -P` in the composite Action and in the CI starters. A `pip.py`
+  in the checkout ran in place of pip, which matters where the author of a pull
+  request cannot change the workflow. `secguard init` does not change a CI file that
+  is already there, so add `-P` to it by hand. In the Action on a Windows runner, pip
+  also ran a `rustc.exe` or a `keyring.exe` from the checkout; it no longer does.
 
 ### Changed
 
+- The composite Action installs the package versions and hashes recorded in the
+  selected revision, instead of the newest versions in the package index. They replace
+  the versions already installed in the same Python. The step fails if the configured
+  index does not have the same files, or if a pip constraint asks for another version.
+  Fixes in these packages reach the Action with the next release.
 - `waivers add` writes the new entry at the end of the waiver file and leaves the rest
   as it is, comments included. Earlier versions rewrote the file without its comments.
   A file that does not end with a list in block style is still rewritten, now with a

@@ -19,6 +19,8 @@ jobs:
     name: Build and audit distribution
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      release-assets-id: ${{ steps.release-assets.outputs.artifact-id }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -40,8 +42,29 @@ jobs:
       - name: Build wheel and sdist
         run: python -m build --no-isolation
 
-      - name: Verify clean installations and record resolved runtime dependencies
-        run: python scripts/verify_distribution.py --requirements-output dist/runtime-requirements.txt
+      # This job makes the release files, so nothing without a hash may run in it.
+      # A dry run that accepts only wheels reads metadata and runs no package. The
+      # CLI jobs install these files and run them.
+      - name: Resolve runtime dependencies without installing them
+        run: >-
+          python -m pip install --disable-pip-version-check
+          --dry-run --ignore-installed --only-binary :all:
+          --report "$RUNNER_TEMP/runtime.json" dist/*.whl
+
+      - name: Record resolved runtime dependencies
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads(Path(os.environ["RUNNER_TEMP"], "runtime.json").read_text(encoding="utf-8"))
+          resolved = [item["metadata"] for item in report["install"] if not item["requested"]]
+          if not resolved:
+              raise SystemExit("no runtime dependency was resolved")
+          lines = sorted(f"{package['name']}=={package['version']}" for package in resolved)
+          Path("dist/runtime-requirements.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
 
       # Audit the resolved runtime, excluding the build and audit tools.
       # Neither a finding nor a dependency collection failure is ignored.
@@ -73,6 +96,7 @@ jobs:
           PY
 
       - name: Upload release assets
+        id: release-assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
@@ -578,10 +602,12 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
+      # Jobs before this one run packages without a hash, and any job of a run can replace
+      # an artifact by name. The ID names only the files that the build job uploaded.
       - name: Download the verified release assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-assets
+          artifact-ids: ${{ needs.build.outputs.release-assets-id }}
           path: dist
 
       - name: Attest build provenance
