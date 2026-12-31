@@ -28,7 +28,7 @@ jobs:
       # Git and the configured Python package index for dependencies. Without
       # -P, a pip.py in the checkout would run in place of pip.
       - name: Install secguard
-        run: python -P -m pip install "git+https://github.com/lucashgrifoni/secrets-hygiene-kit@v1.1.0"
+        run: python -P -m pip install "git+https://github.com/lucashgrifoni/secrets-hygiene-kit@v1.1.1"
 
       - name: Check waiver lifecycle
         run: secguard waivers check --file .secguard/waivers.yaml

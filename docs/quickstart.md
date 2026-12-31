@@ -1,9 +1,9 @@
 # Quickstart
 
-Install the versioned wheel using the [README](https://github.com/lucashgrifoni/secrets-hygiene-kit/blob/main/README.md#install-110).
+Install the versioned wheel using the [README](https://github.com/lucashgrifoni/secrets-hygiene-kit/blob/main/README.md#install-111).
 Use the virtual environment's executable for every command below.
 
-These examples target 1.1.0. Earlier release artifacts retain their original behavior.
+These examples target 1.1.1. Earlier release artifacts retain their original behavior.
 See [compatibility and support](compatibility.md) for the 1.x contract and
 migration from 1.0.0 and 0.5.0.
 
@@ -33,6 +33,13 @@ Gitleaks uses secguard for the finding threshold while preserving operational
 errors. TruffleHog's scan-error option preserves incomplete-scan failures.
 An empty TruffleHog report is valid only when its preceding scanner run
 succeeded. secguard cannot infer scanner success from an empty file.
+
+In Windows PowerShell 5.1, `>` writes UTF-16, which secguard refuses. Use PowerShell 7
+or pass the whole command to `cmd`:
+
+```console
+cmd /c "trufflehog git file://. --json --fail-on-scan-errors > trufflehog.jsonl"
+```
 
 These commands collect reports; secguard does not execute any detector.
 
@@ -169,7 +176,7 @@ waiver policy. See [adding-playbook.md](adding-playbook.md) for extension work.
 
 | Symptom | Next check |
 | --- | --- |
-| exit 2 with an unreadable report | confirm UTF-8, format and scanner completion |
+| exit 2 with an unreadable report | confirm UTF-8, format and scanner completion; `>` in Windows PowerShell 5.1 writes UTF-16 |
 | no report in the CI starter | configure and install the detector step |
 | a partial waiver leaves a finding active | review every contributing rule |
 | output refuses a linked directory | choose a regular destination in the checkout |

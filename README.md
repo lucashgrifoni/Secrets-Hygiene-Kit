@@ -5,7 +5,7 @@
 [![Scorecard](https://github.com/lucashgrifoni/secrets-hygiene-kit/actions/workflows/scorecard.yml/badge.svg?branch=main)](https://github.com/lucashgrifoni/secrets-hygiene-kit/actions/workflows/scorecard.yml)
 [![Documentation](https://github.com/lucashgrifoni/secrets-hygiene-kit/actions/workflows/deploy-github-pages.yml/badge.svg?branch=main)](https://github.com/lucashgrifoni/secrets-hygiene-kit/actions/workflows/deploy-github-pages.yml)
 
-[1.1.0](https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/tag/v1.1.0)
+[1.1.1](https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/tag/v1.1.1)
 · Python 3.12 / 3.13 / 3.14 / 3.15 · [Apache-2.0](LICENSE)
 
 **Turn secret-scanner reports into consistent CI decisions and response guidance.**
@@ -17,7 +17,7 @@ applies expiring exceptions and produces reports that reviewers can act on.
 Detection runs in your scanner. Credential changes remain with the authorized
 responder. secguard processes reports locally and never contacts a credential provider.
 
-[Install](#install-110) · [Quickstart](#quickstart) · [CLI](#cli-reference) ·
+[Install](#install-111) · [Quickstart](#quickstart) · [CLI](#cli-reference) ·
 [CI integration](#ci-integration) · [Documentation](#documentation)
 
 [Documentation site](https://lucashgrifoni.github.io/Secrets-Hygiene-Kit/) ·
@@ -55,12 +55,12 @@ exports. No credential provider is contacted; the example does not revoke or rot
 The adapters also accept synthetic reports for testing. Files are written locally.
 Automatic PR publication requires explicit configuration in the composite action.
 
-## Install 1.1.0
+## Install 1.1.1
 
-Version **1.1.0** follows the [stable 1.x contract](docs/compatibility.md) for the
+Version **1.1.1** follows the [stable 1.x contract](docs/compatibility.md) for the
 report-processing CLI. The supported runtime matrix is Linux, Windows and macOS
 with Python **3.12, 3.13, 3.14 and 3.15**. Install the versioned wheel from
-[GitHub Releases](https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/tag/v1.1.0).
+[GitHub Releases](https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/tag/v1.1.1).
 
 Create a virtual environment:
 
@@ -71,18 +71,18 @@ python -m venv .venv
 ### Linux and macOS
 
 ```console
-.venv/bin/python -m pip install https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/download/v1.1.0/secrets_hygiene_kit-1.1.0-py3-none-any.whl
+.venv/bin/python -m pip install https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/download/v1.1.1/secrets_hygiene_kit-1.1.1-py3-none-any.whl
 .venv/bin/secguard version
 ```
 
 ### Windows
 
 ```console
-.\.venv\Scripts\python.exe -m pip install https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/download/v1.1.0/secrets_hygiene_kit-1.1.0-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install https://github.com/lucashgrifoni/secrets-hygiene-kit/releases/download/v1.1.1/secrets_hygiene_kit-1.1.1-py3-none-any.whl
 .\.venv\Scripts\secguard.exe version
 ```
 
-The version command prints `1.1.0`. In the examples below, replace `secguard`
+The version command prints `1.1.1`. In the examples below, replace `secguard`
 with `.venv/bin/secguard` on Linux/macOS or `.\.venv\Scripts\secguard.exe` on Windows,
 or activate that virtual environment first.
 
@@ -163,8 +163,9 @@ exceptions and troubleshooting.
 
 Run `secguard --help` or add `--help` to a command for its options.
 
-Version 1.1.0 reads Betterleaks 2.x reports and adds optional completion markers
-and metadata minimization. Version 1.0.0 defined compatibility, deprecation and
+Version 1.1.1 refuses waiver and rules files that a review can misread, and locks
+the packages that the action installs. Version 1.1.0 added Betterleaks 2.x reports,
+optional completion markers and metadata minimization. Version 1.0.0 defined compatibility, deprecation and
 supported integrations in the [1.x contract](docs/compatibility.md), which also
 covers migration. The optional Hub Python bridge remains experimental; the
 remediation file exchange is stable. See the [changelog](CHANGELOG.md) for every
@@ -217,18 +218,18 @@ Replace `YYYY-MM-DD` with a future date.
 - Expired waivers suppress nothing and block the gate, even without a matching finding.
 - New waivers added through the CLI must expire within 365 days. Expiries beyond
   90 days produce a warning.
-- After version 1.1.0, `waivers add` writes the new entry at the end of the file and
+- From 1.1.1 on, `waivers add` writes the new entry at the end of the file and
   leaves the rest as it is; 1.1.0 rewrites the file without its comments. This works for
   the file from `secguard init` and for a list in block style, as above, with only
   comments after it. Any other file is still rewritten, and a warning says so, also with
   `--dry-run`. Run one `waivers add` at a time on a file, because parallel runs can lose
   entries.
-- After version 1.1.0, a file with something that a review can miss exits with `2`, such
+- From 1.1.1 on, a file with something that a review can miss exits with `2`, such
   as a key given twice, a quote left open over the next entries, a YAML tag or a line
   break that Git does not show. This also applies to a `--rules` file. The
   [compatibility page](docs/compatibility.md#documents-and-schema-evolution) has the full list. 1.1.0
   accepts these files.
-- After version 1.1.0, a path that ends in `/.` exits with `2`. In 1.1.0 the dot is
+- From 1.1.1 on, a path that ends in `/.` exits with `2`. In 1.1.0 the dot is
   dropped, and `**/.` covers every file.
 - Detector-scoped waivers must collectively cover every rule in a combined
   finding. Partial coverage leaves the finding active and produces a notice.
@@ -254,13 +255,13 @@ to pin the action:
   run: gitleaks git --redact --exit-code 0 --report-format json --report-path gitleaks.json
 
 - name: Evaluate secret findings
-  uses: lucashgrifoni/secrets-hygiene-kit@v1.1.0 # pin the reviewed release commit in production
+  uses: lucashgrifoni/secrets-hygiene-kit@v1.1.1 # pin the reviewed release commit in production
   with:
     reports: gitleaks.json
     fail-on: high
 ```
 
-After version 1.1.0, the action installs the package versions and hashes recorded in
+From 1.1.1 on, the action installs the package versions and hashes recorded in
 that commit; 1.1.0 installs the newest versions. They replace the ones already
 installed in the same Python, so give secguard its own job. The recorded versions make
 the step fail if your Python package index does not have the same files, or if a pip
@@ -348,7 +349,7 @@ secguard scan check --input gitleaks.json --rules .secguard/rules.yaml
 
 A file at `.secguard/rules.yaml` is not loaded automatically. Overrides that
 lower severity emit a warning and need review alongside the waiver policy.
-After version 1.1.0, an entry also counts in another spelling of a detector or rule
+From 1.1.1 on, an entry also counts in another spelling of a detector or rule
 name, such as `generic_api_key` for `generic-api-key`. Letter case makes no difference,
 nor does the choice of space or punctuation between two words, but `slack-webhook` is not
 `SlackWebhook`. In 1.1.0, an entry for a packaged rule needs its exact name, or it has no

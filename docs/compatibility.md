@@ -1,8 +1,8 @@
 # Compatibility and support
 
 This document defines the public contract for secguard 1.x. Version 1.0.0
-promoted the 0.5.0 report-processing behavior to a stable contract, and 1.1.0
-follows it. Neither version adds scanner execution, credential-provider access or
+promoted the 0.5.0 report-processing behavior to a stable contract, and the 1.1
+versions follow it. None of them adds scanner execution, credential-provider access or
 automatic remediation.
 
 ## Stable and experimental surfaces
@@ -104,8 +104,8 @@ and retains the stronger of imported and catalog severity. It does not replay
 an authenticated historical decision. Use the OPA snapshot for reconciled
 statuses or the remediation exchange for an active-only handoff with its gate.
 
-The canonical, waiver, catalog and remediation models reject unknown fields. After
-version 1.1.0, waiver and catalog files also reject what a review can miss: a key given
+The canonical, waiver, catalog and remediation models reject unknown fields. From
+1.1.1 on, waiver and catalog files also reject what a review can miss: a key given
 twice, a merge of a list (`<<: [*a, *b]`), a line break that Git does not show, any YAML
 tag, an anchor without a value, and a quoted text over several lines when these are not
 indented more than its entry or when it is between brackets. A catalog then also rejects
@@ -162,11 +162,17 @@ issuer to verify them. Unmapped rules use the catalog fallback and carry
 A local `.secguard/rules.yaml` is never discovered automatically. `--rules`
 selects an override explicitly, and severity reductions produce a notice. An entry
 replaces the packaged rule of the same name, and a detector block adds to the packaged
-one. After version 1.1.0, both also count in another spelling of the name. Letter case
+one. From 1.1.1 on, both also count in another spelling of the name. Letter case
 makes no difference, nor does the choice of space or punctuation between two words, but
 `slack-webhook` is not `SlackWebhook`. If a file has several spellings of a name, the
 exact one counts first. In 1.1.0, an entry in another spelling has no effect on a packaged
 rule, and names that differ only in letters outside `a-z` are the same name.
+
+secguard cannot tell a misspelled name from the name of a rule of your own. The entry has
+no effect on the rule that it seems to name, and nothing says so. A letter of another
+alphabet that looks the same, such as U+0430 for `a`, does this too, and a review can miss
+it. When the file changes, check the severities that `scan check` prints for a report with
+those findings.
 
 When `--waivers` is omitted, an absent `.secguard/waivers.yaml` means no waivers
 and produces a notice. An explicitly selected file must exist, including the
@@ -174,7 +180,7 @@ default path when passed as an argument. Waiver-management commands require
 their selected file to exist, except `waivers add`, which can create it.
 
 Waiver matching is repository-relative: `*` stays within one path segment;
-`**` can cross directories. After version 1.1.0, a path that ends in `/.` is refused;
+`**` can cross directories. From 1.1.1 on, a path that ends in `/.` is refused;
 1.1.0 drops the dot, so `**/.` covers every file. Detector-scoped waivers must collectively cover
 every contributing rule. Partial coverage leaves the finding active. A
 `secret-type:` scope covers the canonical type across detectors.
@@ -247,7 +253,31 @@ the identity that `--format betterleaks` gives 1.x reports, except where 1.x kep
 This support was tested with reports captured from 2.0.3 on Windows; see
 [detector compatibility](detector-compatibility.md#betterleaks-2x).
 
+## Migrating from 1.1.0 to 1.1.1
+
+No file needs conversion. CLI arguments, defaults, schema identifiers, exit meanings
+and finding identities are retained. Install the 1.1.1 wheel and change the reference
+in the Action step or in the generated CI file. `secguard init` does not change a CI
+file that is already there: in its install line, also change `python -m pip` to
+`python -P -m pip`, or a `pip.py` in the checkout still runs in place of pip. From
+1.0.0, read the next section too. These results can change; the
+[changelog](https://github.com/lucashgrifoni/secrets-hygiene-kit/blob/main/CHANGELOG.md)
+has the details:
+
+- Some waiver and `--rules` files exit with `2`, because a review can misread them. Try
+  yours with `secguard waivers check` and `secguard scan check --rules` before the
+  change reaches CI.
+- An entry of a `--rules` file that names a packaged rule or detector in another
+  spelling now counts. It can raise or lower a severity; a notice names the lower ones.
+- The Action installs the recorded versions of its packages in place of the newest ones.
+
+For rollback, reinstall the 1.1.0 wheel and restore the previous reference. 1.1.0 reads
+the waiver files that 1.1.1 writes.
+
 ## Migrating from 1.0.0 to 1.1.0
+
+To go straight to 1.1.1, use 1.1.1 in place of 1.1.0 in these steps and apply the
+section above too.
 
 No file needs conversion. CLI arguments, waiver and catalog files, schema
 identifiers, exit meanings and finding identities are retained. Version strings,
@@ -280,7 +310,7 @@ To migrate:
 1. Preserve the 1.0.0 wheel, detector versions, policies and representative
    sanitized reports so the previous environment can be reproduced.
 2. Install the versioned 1.1.0 wheel in a separate virtual environment using the
-   [README instructions](https://github.com/lucashgrifoni/secrets-hygiene-kit#install-110).
+   [README instructions](https://github.com/lucashgrifoni/secrets-hygiene-kit/blob/v1.1.0/README.md#install-110).
    Update a composite Action reference to the reviewed 1.1.0 release commit. A CI file
    that `secguard init` generated with 1.0.0 still installs 1.0.0: change `@v1.0.0` to
    `@v1.1.0` in its install line. In the GitHub workflow, also remove `cache: "pip"` if

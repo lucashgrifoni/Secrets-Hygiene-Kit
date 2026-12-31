@@ -1,6 +1,9 @@
 # Project status
 
-Snapshot: 2026-12-29. Release line: 1.1.
+Snapshot: 2026-12-31. Release line: 1.1.
+
+Version 1.1.1 refuses waiver and rules files that a review can misread, closes other
+ways to pass the gate unnoticed and locks the packages that the Action installs.
 
 Version 1.1.0 reads Betterleaks 2.x reports, prepares every export before it changes
 a file, and adds optional completion markers and optional caller-prose
@@ -13,8 +16,8 @@ provider response checklists.
 
 The [stable 1.x contract](docs/compatibility.md), defined by 1.0.0, sets schema
 evolution and deprecation rules, supported environments and migration. Existing
-commands, defaults and document schema identifiers are retained in 1.1.0.
-Generated CI starters reference the 1.1.0 release. The optional Hub Python
+commands, defaults and document schema identifiers are retained in 1.1.1.
+Generated CI starters reference the 1.1.1 release. The optional Hub Python
 bridge remains experimental; its remediation file exchange remains stable.
 
 The 0.5.0 increment introduced canonical input, Betterleaks 1.x, output collision

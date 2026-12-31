@@ -26,7 +26,7 @@ install the Hub checkout with unrelated local modifications.
 
 ```console
 python -m build path/to/clean-hub --outdir hub-dist
-python -m pip install hub-dist/appsec_remediation_hub-0.1.0-py3-none-any.whl path/to/secrets_hygiene_kit-1.1.0-py3-none-any.whl
+python -m pip install hub-dist/appsec_remediation_hub-0.1.0-py3-none-any.whl path/to/secrets_hygiene_kit-1.1.1-py3-none-any.whl
 python scripts/validate_hub.py --result hub-pilot.json
 ```
 
