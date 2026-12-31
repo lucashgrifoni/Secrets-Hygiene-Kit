@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [1.1.1] - 2026-12-31
 
 ### Security
 
@@ -35,7 +35,8 @@ Some files and paths that 1.0.0 and 1.1.0 accepted now exit with `2`.
   spelling: `generic_api_key` to `generic-api-key`, or a block `Gitleaks` to `gitleaks`.
   It had no effect, so a rule that the file raised to Critical could still pass the gate,
   and nothing said so. An entry that lowers a severity now counts too, and the usual
-  notice names it.
+  notice names it. A misspelled name still has no effect and no notice, also when the
+  wrong letter is one of another alphabet that looks the same.
 - Compare rule names by all their letters. The ones outside `a-z` were ignored, so the
   entry of one rule named in another alphabet applied to every other rule named in it: a
   mild one lowered them all, and a strict one raised them all. A rule without an entry of

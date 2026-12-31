@@ -4,10 +4,10 @@ Secrets Hygiene Kit is a Python CLI, `secguard`, for teams that already run
 Gitleaks, Betterleaks, TruffleHog or detect-secrets. It combines their reports, enforces expiring
 waivers and produces JSON, SARIF and Markdown reports with response guidance.
 
-Version **1.1.0** follows a [stable 1.x contract](compatibility.md). The supported
+Version **1.1.1** follows a [stable 1.x contract](compatibility.md). The supported
 runtime matrix is Linux, Windows and macOS with Python 3.12, 3.13, 3.14 and 3.15.
 
-[Install the versioned release](https://github.com/lucashgrifoni/secrets-hygiene-kit#install-110),
+[Install the versioned release](https://github.com/lucashgrifoni/secrets-hygiene-kit#install-111),
 then follow the [quickstart](quickstart.md) or reproduce the [demonstration](demo.md).
 
 ![Recorded CLI demonstration](images/secguard-demo.png)

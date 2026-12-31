@@ -12,7 +12,7 @@
 .secguard_base:
   image: python:3.12
   before_script:
-    - python -P -m pip install --no-cache-dir "git+https://github.com/lucashgrifoni/secrets-hygiene-kit@v1.1.0"
+    - python -P -m pip install --no-cache-dir "git+https://github.com/lucashgrifoni/secrets-hygiene-kit@v1.1.1"
 
 secguard:waivers:
   extends: .secguard_base

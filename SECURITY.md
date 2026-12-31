@@ -3,8 +3,8 @@
 ## Supported version
 
 Security fixes for the 1.x release line target the latest 1.1.x release and the
-current main development line. Once 1.1.0 is published, 1.0.0 and the earlier beta
-releases are superseded and do not receive separate backports.
+current main development line. Version 1.1.1 supersedes 1.1.0, 1.0.0 and the beta
+releases, which do not receive separate backports.
 The supported Python versions are 3.12, 3.13, 3.14 and 3.15 on Linux, Windows and macOS.
 See [compatibility and support](docs/compatibility.md) for the stable 1.x
 interfaces, tested integration versions and migration policy. The optional

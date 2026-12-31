@@ -1,6 +1,6 @@
 # Output publication and recovery
 
-This page describes secguard 1.1.0 and later. Version 1.0.0 writes each export in
+This page describes secguard 1.1.1 and later. Version 1.0.0 writes each export in
 place and has no completion marker. Version 1.1.0 differs where the text below says so
 and in three more points: a failure always says `some exports may have changed`, a
 verification error does not name the artifact, and of two exports that are names of one
