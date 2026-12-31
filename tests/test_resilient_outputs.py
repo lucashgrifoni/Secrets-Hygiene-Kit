@@ -704,7 +704,7 @@ def test_a_name_that_windows_refuses_is_shown(tmp_path, command):
 def test_two_names_of_one_new_export_are_refused(tmp_path, name):
     """The second export replaced the first one, and the run ended with success."""
     first, marker = tmp_path / "findings.json", tmp_path / "manifest"
-    second = Path(name.format(tmp_path / "FINDINGS.json"))
+    second = tmp_path / name.format(tmp_path / "FINDINGS.json")  # the right side is absolute
     first.touch()
     if not second.exists():
         pytest.skip("two different files on this system")
@@ -830,7 +830,8 @@ def test_a_marker_that_is_right_field_by_field_can_still_be_refused(tmp_path, pr
 def test_verification_says_what_is_wrong(tmp_path, monkeypatch, damage, reason):
     """With one text for every problem, a mistyped name looked like a damaged set."""
     monkeypatch.chdir(tmp_path)
-    export, marker = tmp_path / "two  spaces.json", Path("marker.json")
+    export = tmp_path / "two  spaces.json"
+    marker = (tmp_path / "marker.json").relative_to(tmp_path)
     writing.write_outputs([(export, "new")], manifest=marker)
     damage(export, marker)
     result = CliRunner().invoke(app, ["scan", "verify-outputs", "--manifest", str(marker)])

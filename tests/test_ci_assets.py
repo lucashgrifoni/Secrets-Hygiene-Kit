@@ -542,6 +542,15 @@ def test_the_install_step_finds_no_program_in_the_checkout(action, workspace, mo
     assert result.stdout.split() == ["None", "None"], result.stdout + result.stderr
 
 
+def test_codeql_reports_the_whole_code_in_a_pull_request():
+    """By default, an alert outside the changed lines fails only on main, after the merge."""
+    workflow = yaml.safe_load(
+        (REPOSITORY_ROOT / ".github/workflows/security-ci-cd.yml").read_text(encoding="utf-8")
+    )
+    environment = workflow["jobs"]["codeql"]["env"]
+    assert environment["CODEQL_ACTION_DIFF_INFORMED_QUERIES"] == "false"
+
+
 @NEEDS_BASH
 def test_the_dependency_audit_reads_every_locked_package(workspace):
     """pip freeze omits pip, the tools of other jobs and what Linux does not install."""

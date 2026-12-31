@@ -28,7 +28,8 @@ targets and required gates in the same PR.
 ## Blocking policy
 
 - Semgrep blocks WARNING and ERROR findings and scan/configuration errors.
-- CodeQL uses Python's security-extended suite. A separate SARIF gate blocks
+- CodeQL uses Python's security-extended suite and reports the whole code in a pull
+  request too, not only the lines that it changes. A separate SARIF gate blocks
   security scores of 4.0 or higher, and warnings/errors without a security score.
   Uploading SARIF alone does not satisfy this gate.
 - pip-audit and Trivy read every package in `requirements/`, also those that Linux does

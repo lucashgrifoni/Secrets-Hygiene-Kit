@@ -67,6 +67,10 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      # By default, a pull request reports only the alerts in the lines that it changes.
+      # One that it causes in another line would first show on main, after the merge.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
