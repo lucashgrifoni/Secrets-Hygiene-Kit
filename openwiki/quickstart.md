@@ -16,7 +16,7 @@ generated: { by: "codex", at: "2026-10-14T19:25:43.426Z" }
 
 # Secrets hygiene workflow
 
-The package installs `secguard` and requires Python3.12 or newer. It normalizes scanner reports, evaluates reviewed waivers and prepares response artifacts ([package metadata](../pyproject.toml), [CLI workflow](../src/secguard/cli/app.py#L558-L619)). Reading a scanner report is separate from running that scanner, and a waiver is separate from credential remediation.
+The package installs `secguard` and requires Python 3.12 or newer. It normalizes scanner reports, evaluates reviewed waivers and prepares response artifacts ([package metadata](../pyproject.toml), [`scan_check` in the CLI](../src/secguard/cli/app.py)). Reading a scanner report is separate from running that scanner, and a waiver is separate from credential remediation.
 
 ## Choose a task
 
