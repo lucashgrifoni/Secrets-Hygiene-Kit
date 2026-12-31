@@ -49,7 +49,7 @@ from secguard.core.playbooks import (
 )
 from secguard.core.policy_consumers import build_defectdojo_report, build_opa_input
 from secguard.core.reconcile import EXIT_GATE_FAILED, FAIL_ON_CHOICES, ScanOutcome, reconcile
-from secguard.core.redaction import sanitize_text
+from secguard.core.redaction import escape_runner_commands, sanitize_text, single_line
 from secguard.core.remediation import build_remediation_document, serialize_remediation_document
 from secguard.core.sarif import build_sarif, waiver_summary
 from secguard.core.scaffold import CiProvider, InitError, initialize_project
@@ -139,17 +139,28 @@ def use_utf8_output() -> None:
 # --------------------------------------------------------------------------- helpers
 
 
+def _echo(text: str, *, nl: bool = True) -> None:
+    """Print text that a report, a waiver file or the command line can supply."""
+    typer.echo(escape_runner_commands(text), nl=nl)
+
+
+def _message(text: str) -> str:
+    """Keep a message on one line: a file name can hold line breaks and color codes."""
+    return escape_runner_commands(single_line(text))
+
+
 def _fail(message: str, code: int = EXIT_INPUT_ERROR) -> typer.Exit:
     if minimizing_metadata():
         message = "processing failed with metadata minimized; inspect arguments and inputs locally"
-    typer.secho(message, err=True, fg=typer.colors.RED)
+    typer.secho(_message(message), err=True, fg=typer.colors.RED)
     return typer.Exit(code=code)
 
 
-def _note(message: str) -> None:
-    if minimizing_metadata():
+def _note(message: str, *, constant: bool = False) -> None:
+    """Print a notice. Metadata minimization keeps a constant one, which has no caller text."""
+    if minimizing_metadata() and not constant:
         message = "warning: input or catalog requires review (details omitted by metadata policy)"
-    typer.secho(message, err=True, fg=typer.colors.YELLOW)
+    typer.secho(_message(message), err=True, fg=typer.colors.YELLOW)
 
 
 def _metadata_command(function):
@@ -164,7 +175,8 @@ def _metadata_command(function):
 
 
 def _written(path: Path) -> None:
-    typer.echo("wrote\toutput" if minimizing_metadata() else f"wrote\t{path.as_posix()}", err=True)
+    name = "output" if minimizing_metadata() else _message(path.as_posix())
+    typer.echo(f"wrote\t{name}", err=True)
 
 
 def _parse_today(today: str | None) -> date:
@@ -201,7 +213,7 @@ def _load_catalog(rules: Path | None) -> RuleCatalog:
     except CatalogError as exc:
         raise _fail(str(exc)) from exc
     except OSError as exc:
-        raise _fail(f"cannot access rule catalog: {exc.strerror or 'filesystem error'}") from exc
+        raise _fail(f"cannot access rule catalog: {exc}") from exc
 
     if rules is not None:
         _warn_about_downgrades(catalog)
@@ -252,7 +264,8 @@ def _warn_about_downgrades(catalog: RuleCatalog) -> None:
     `severity:`, a remap to a different secret type that happens to be milder,
     and a remap to a brand-new mild type. Each one flipped BLOCK to PASS in
     silence. So the comparison runs on the *resolved* classification of every
-    detector rule either catalog knows.
+    detector rule in the merged catalog. It has each packaged rule, or the entry
+    that replaced it.
     """
     packaged = load_catalog()
     lowered: set[str] = set()
@@ -262,8 +275,7 @@ def _warn_about_downgrades(catalog: RuleCatalog) -> None:
     if severity_rank(after_fallback.severity) < severity_rank(before_fallback.severity):
         lowered.add(f"fallback {before_fallback.severity}->{after_fallback.severity}")
 
-    for scanner in set(packaged.detectors) | set(catalog.detectors):
-        rules = set(packaged.detectors.get(scanner, {})) | set(catalog.detectors.get(scanner, {}))
+    for scanner, rules in catalog.detectors.items():
         for rule_id in rules:
             before = packaged.classify(scanner, rule_id)
             after = catalog.classify(scanner, rule_id)
@@ -329,12 +341,16 @@ def _load_waivers(file: Path, *, required: bool) -> WaiverDocument:
         if required:
             return minimize_waivers(load_waiver_file(file))
         if not file.exists():
-            _note(f"no waiver file at {file.as_posix()}; continuing with zero waivers")
+            # Only the default path is optional.
+            _note(
+                f"no waiver file at {DEFAULT_WAIVER_FILE.as_posix()}; continuing with zero waivers",
+                constant=True,
+            )
         return minimize_waivers(load_waiver_file_or_empty(file))
     except WaiverError as exc:
         raise _fail(str(exc)) from exc
     except OSError as exc:
-        raise _fail(f"cannot access waiver file: {exc.strerror or 'filesystem error'}") from exc
+        raise _fail(f"cannot access waiver file: {exc}") from exc
 
 
 def _load_findings(
@@ -349,7 +365,7 @@ def _load_findings(
     except FindingError as exc:
         raise _fail(str(exc)) from exc
     except OSError as exc:
-        raise _fail(f"cannot access scanner report: {exc.strerror or 'filesystem error'}") from exc
+        raise _fail(f"cannot access scanner report: {exc}") from exc
 
     # Some formats refuse an empty file, so it counts as zero findings only from here on.
     empty = [path for path in inputs if is_empty_report(path)]
@@ -381,7 +397,7 @@ def _preflight_outputs(outputs: list[Path | None], protected: list[Path]) -> Non
     except UnsafeWriteError as exc:
         raise _fail(str(exc)) from exc
     except OSError as exc:
-        raise _fail(f"cannot validate output paths: {exc.strerror or 'filesystem error'}") from exc
+        raise _fail(f"cannot validate output paths: {exc}") from exc
 
 
 def _write_output(path: Path, content: str) -> None:
@@ -390,9 +406,7 @@ def _write_output(path: Path, content: str) -> None:
     except UnsafeWriteError as exc:
         raise _fail(str(exc)) from exc
     except OSError as exc:
-        raise _fail(
-            f"cannot write {path.as_posix()}: {exc.strerror or 'filesystem error'}"
-        ) from exc
+        raise _fail(f"cannot write {path.as_posix()}: {exc}") from exc
 
     _written(path)
 
@@ -444,9 +458,7 @@ def init_project(
     except InitError as exc:
         raise _fail(str(exc)) from exc
     except OSError as exc:
-        raise _fail(
-            f"cannot access scaffold destination: {exc.strerror or 'filesystem error'}"
-        ) from exc
+        raise _fail(f"cannot access scaffold destination: {exc}") from exc
 
     for result in results:
         typer.echo(f"{result.action}\t{result.destination.as_posix()}")
@@ -504,7 +516,7 @@ def render_report_command(
     markdown = report_renderer.render_report(outcome, generated_on=check_date, version=__version__)
 
     if output is None:
-        typer.echo(markdown, nl=False)
+        _echo(markdown, nl=False)
     else:
         _write_output(output, markdown)
 
@@ -683,9 +695,7 @@ def scan_check(
     try:
         write_outputs(outputs, manifest=output_manifest, gate="BLOCK" if outcome.failed else "PASS")
     except (OSError, UnsafeWriteError) as exc:
-        raise _fail(
-            f"cannot publish output set: {exc}; some exports may have changed; rerun all exports"
-        ) from exc
+        raise _fail("; ".join([f"cannot publish output set: {exc}", *exc.__notes__])) from exc
     for path, _ in outputs:
         _written(path)
     if output_manifest is not None:
@@ -704,8 +714,8 @@ def verify_outputs(
     """Check export completeness and hashes; a preserved BLOCK is still a valid set."""
     try:
         document = verify_output_manifest(manifest)
-    except (OSError, UnsafeWriteError) as exc:
-        raise _fail("output verification failed; regenerate all requested exports") from exc
+    except (OSError, ValueError, UnsafeWriteError) as exc:  # ValueError: CONOUT$ on Windows
+        raise _fail(f"output verification failed: {exc}; regenerate all requested exports") from exc
     typer.echo(f"complete: {len(document['artifacts'])} artifact(s); gate={document['gate']}")
 
 
@@ -750,13 +760,13 @@ def _print_scan_summary(outcome: ScanOutcome, check_date: date) -> None:
         # A guessed classification has to look different from a confident one
         # here, not only in the JSON. This line is what a responder reads first.
         mapping = "\tmapping=fallback" if finding.mapping == "fallback" else ""
-        typer.echo(
+        _echo(
             f"- {finding.severity}\t{finding.secret_type}\t{location}\t"
             f"rule={finding.rule}{also}\tplaybook={finding.playbook}{mapping}{verified}{suffix}"
         )
 
     for waiver in outcome.expired_waivers:
-        typer.echo(f"- expired-waiver\t{waiver_summary(waiver)}")
+        _echo(f"- expired-waiver\t{waiver_summary(waiver)}")
 
     narrowed = {waiver.id for waiver in outcome.narrowed_waivers}
     for waiver in outcome.unused_waivers:
@@ -765,12 +775,12 @@ def _print_scan_summary(outcome: ScanOutcome, check_date: date) -> None:
             if waiver.id in narrowed
             else ""
         )
-        typer.echo(f"- unused-waiver\t{waiver.id} rule={waiver.rule} path={waiver.path}{reason}")
+        _echo(f"- unused-waiver\t{waiver.id} rule={waiver.rule} path={waiver.path}{reason}")
 
     unused_ids = {waiver.id for waiver in outcome.unused_waivers}
     for waiver in outcome.narrowed_waivers:
         if waiver.id not in unused_ids:
-            typer.echo(
+            _echo(
                 f"- partial-waiver\t{waiver.id} rule={waiver.rule} path={waiver.path}"
                 "\tcovers only part of a corroborated finding; review secret-type: scope"
             )
@@ -820,7 +830,8 @@ def normalize_scan(
     payload = _dump_json(document.model_dump(mode="json", by_alias=True))
 
     if output is None:
-        typer.echo(payload, nl=False)
+        # JSON has its own escape: `\u0023` is "#", so the data stays the same.
+        typer.echo(payload.replace("##", "#\\u0023"), nl=False)
     else:
         _write_output(output, payload)
 
@@ -857,7 +868,7 @@ def check_waivers(
     if expired:
         typer.echo(f"{len(expired)} expired waiver(s) found as of {check_date.isoformat()}:")
         for waiver in expired:
-            typer.echo(
+            _echo(
                 f"- {waiver.id} rule={waiver.rule} path={waiver.path} "
                 f"expires_at={waiver.expires_at.isoformat()} owner={waiver.owner}"
             )
@@ -891,7 +902,7 @@ def list_waivers(
 
     for waiver in document.waivers:
         status = "expired" if waiver.is_expired(check_date) else "active"
-        typer.echo(
+        _echo(
             f"{waiver.id}\t{status}\t{waiver.rule}\t{waiver.path}\t"
             f"expires_at={waiver.expires_at.isoformat()}\towner={waiver.owner}"
         )
@@ -948,13 +959,13 @@ def add_waiver_command(
     except WaiverError as exc:
         raise _fail(str(exc)) from exc
     except OSError as exc:
-        raise _fail(f"cannot write waiver file: {exc.strerror or 'filesystem error'}") from exc
+        raise _fail(f"cannot write waiver file: {exc}") from exc
 
     for warning in warnings:
         _note(f"warning: {warning}")
 
     action = "would-add" if dry_run else "added"
-    typer.echo(
+    _echo(
         f"{action}\t{waiver.id}\trule={waiver.rule}\tpath={waiver.path}\t"
         f"expires_at={waiver.expires_at.isoformat()}"
     )
@@ -1117,7 +1128,7 @@ def start_incident(
     )
 
     if output is None:
-        typer.echo(checklist, nl=False)
+        _echo(checklist, nl=False)
     else:
         _write_output(output, checklist)
 

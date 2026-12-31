@@ -223,14 +223,18 @@ def write_outputs(
     Several files do not form a transaction. A marker from an earlier run is
     removed or emptied before the first file changes, so a partially published set
     never retains a valid marker. No concurrent writer or power-loss/directory-
-    durability guarantee is made.
+    durability guarantee is made. An error has a note that says if exports may
+    have changed.
     """
     destinations = [path for path, _ in outputs]
-    assert_output_paths([*destinations, *([manifest] if manifest is not None else [])], [])
-    if manifest is not None and (not outputs or gate not in {"PASS", "BLOCK"}):
-        raise UnsafeWriteError("a completion manifest requires file exports and a valid decision")
     staged: list[tuple[Path, str, Path | None]] = []
+    effect = "no export changed"
     try:
+        assert_output_paths([*destinations, *([manifest] if manifest is not None else [])], [])
+        if manifest is not None and (not outputs or gate not in {"PASS", "BLOCK"}):
+            raise UnsafeWriteError(
+                "a completion manifest requires file exports and a valid decision"
+            )
         for path, content in outputs:
             with _named(path):
                 staged.append((path, content, _stage_output(path, content)))
@@ -265,10 +269,17 @@ def write_outputs(
                     _remove(manifest)
                 elif _stat_if_present(manifest) is not None:  # it keeps its own access rules
                     _write_in_place(manifest, "")
-        for path, content, temporary in staged:
+        for index, (path, content, temporary) in enumerate(staged):
             assert_output_paths([path], [])
+            # Two names of one new file can look different until the first export exists.
+            if any(_same_destination(path, name) for name, _, _ in staged[:index]):
+                raise UnsafeWriteError(f"conflicting output destinations: {path.as_posix()}")
+            effect = "some exports may have changed; rerun all exports"
             with _named(path):
                 _publish(path, content, temporary)
+    except (OSError, UnsafeWriteError) as exc:
+        exc.add_note(effect)
+        raise
     finally:
         for _, _, temporary in staged:
             if temporary is not None:
@@ -277,8 +288,14 @@ def write_outputs(
 
 def verify_output_manifest(path: Path) -> dict:
     """Verify a bounded completion marker and every named artifact without writing."""
-    with path.open("rb") as stream:
+    with _named(path), path.open("rb") as stream:
+        # CON and /dev/tty would wait for the keyboard. Checked after opening, because on
+        # Windows stat() alone uses up a named pipe that serves one reader.
+        if stream.isatty():
+            raise UnsafeWriteError("the marker is a terminal or another device, not a file")
         raw = stream.read(1024 * 1024 + 1)
+    if not raw:
+        raise UnsafeWriteError("the marker is empty, so its run did not finish")
     try:
         if len(raw) > 1024 * 1024:
             raise ValueError
@@ -293,35 +310,40 @@ def verify_output_manifest(path: Path) -> dict:
             or not 1 <= len(document["artifacts"]) <= 1000
         ):
             raise ValueError
-        seen: set[Path] = set()
         for item in document["artifacts"]:
             if (
                 not isinstance(item, dict)
                 or set(item) != {"path", "bytes", "sha256"}
                 or not isinstance(item["path"], str)
+                or not Path(item["path"]).is_absolute()
                 or type(item["bytes"]) is not int
-                or item["bytes"] < 0
+                or item["bytes"] < 1  # no export is empty
                 or not isinstance(item["sha256"], str)
                 or re.fullmatch(r"[0-9a-f]{64}", item["sha256"]) is None
             ):
                 raise ValueError
-            artifact = Path(item["path"])
-            if not artifact.is_absolute() or artifact in seen or not artifact.is_file():
-                raise ValueError
-            seen.add(artifact)
-            assert_writable(artifact)
-            digest = hashlib.sha256()
-            size = 0
-            with artifact.open("rb") as stream:
-                while block := stream.read(1024 * 1024):
-                    size += len(block)
-                    digest.update(block)
-            if size != item["bytes"] or digest.hexdigest() != item["sha256"]:
-                raise ValueError
     except (ValueError, TypeError, RecursionError, UnicodeError) as exc:
-        raise UnsafeWriteError(
-            "invalid or incomplete output set; regenerate all requested exports"
-        ) from exc
+        raise UnsafeWriteError("not a secguard.outputs/v1 marker") from exc
+    seen: set[Path] = set()
+    for item in document["artifacts"]:
+        name = item["path"]
+        artifact = Path(name)
+        if artifact in seen:
+            raise UnsafeWriteError(f"export listed twice: {name}")
+        seen.add(artifact)
+        # secguard wrote a file here, not a link. A directory above it can be a link by design,
+        # and the digest covers the content behind that one.
+        if is_link(artifact):
+            raise UnsafeWriteError(f"export is a link: {name}")
+        if not artifact.is_file():
+            raise UnsafeWriteError(f"missing export: {name}")
+        with _named(artifact), artifact.open("rb") as stream:
+            # A file of another size is not read: it can be very large.
+            if (
+                os.fstat(stream.fileno()).st_size != item["bytes"]
+                or hashlib.file_digest(stream, "sha256").hexdigest() != item["sha256"]
+            ):
+                raise UnsafeWriteError(f"changed export: {name}")
     return document
 
 
@@ -408,6 +430,11 @@ def assert_writable(path: Path) -> None:
     # directory for Path.write_text, so expanding it here would guard another file.
     target = path
 
+    if os.name == "nt" and str(target).startswith("\\??\\"):
+        # Windows opens \??\C:\work as C:\work. Python sees a folder with the name `??`, so the
+        # check below would find no link.
+        raise UnsafeWriteError(f"the prefix /??/ is not supported: {target.as_posix()}")
+
     if is_link(target):
         raise UnsafeWriteError(f"refusing to write through a symlink: {target.as_posix()}")
 
@@ -434,7 +461,8 @@ def _parents_within_working_directory(target: Path) -> list[Path]:
 
     Every comparison here is lexical. Resolving a path would follow the symlink
     this module exists to detect, so a link pointing outside the tree would be
-    judged "not inside the tree" and skipped — exactly backwards.
+    judged "not inside the tree" and skipped — exactly backwards. The exception
+    is the working directory itself, because it can have more than one name.
     """
     try:
         root = Path.cwd()
@@ -442,6 +470,13 @@ def _parents_within_working_directory(target: Path) -> list[Path]:
         return []
 
     absolute = target if target.is_absolute() else root / target
+    if not absolute.is_relative_to(root):
+        # The same directory can be given as \\?\C:\work, as //work or through a link.
+        for name in reversed(absolute.parents):
+            with suppress(OSError):  # missing, or closed to this account
+                if name.samefile(root):
+                    root = name
+                    break
     # The OS traverses `link/..` through the link first. Preserve those
     # components while checking; normpath would hide that redirect.
     return [parent for parent in absolute.parents if parent.is_relative_to(root) and parent != root]

@@ -5,7 +5,9 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import sqlite3
+import stat
 from enum import StrEnum
 from pathlib import Path
 from types import SimpleNamespace
@@ -523,6 +525,37 @@ def test_receipt_names_source_run_and_persistence_separately(tmp_path, contract,
     assert receipt["database_committed"] is apply
     assert receipt["run_id"].startswith("RUN-SG-")
     assert receipt["dry_run"] is True  # Tracker payloads never leave this process.
+
+
+def test_preview_has_the_same_line_ends_on_every_system(tmp_path, contract):
+    assert bridge.main(_args(tmp_path, _exchange(tmp_path))) == 0
+    assert b"\r" not in (tmp_path / "issues.json").read_bytes()
+
+
+def test_a_refused_replacement_leaves_only_the_old_preview(tmp_path, monkeypatch):
+    preview = tmp_path / "preview.json"
+    bridge._write_output(preview, {"run": "old"})
+
+    def refuse(*_):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(bridge.os, "replace", refuse)
+    with pytest.raises(PermissionError):
+        bridge._write_output(preview, {"run": "new"})
+    assert [path.name for path in tmp_path.iterdir()] == ["preview.json"]
+    assert json.loads(preview.read_text()) == {"run": "old"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no permission bits")
+def test_preview_is_private_like_the_database(tmp_path, contract):
+    """It tells which kinds of secrets a repository exposed."""
+    umask = os.umask(0o022)
+    try:
+        assert bridge.main(_args(tmp_path, _exchange(tmp_path), apply=True)) == 0
+    finally:
+        os.umask(umask)
+    modes = [(tmp_path / name).stat().st_mode for name in ("issues.json", "isolated.sqlite")]
+    assert [stat.S_IMODE(mode) for mode in modes] == [0o600, 0o600]
 
 
 def test_output_failure_reports_committed_database_and_replay_regenerates_preview(

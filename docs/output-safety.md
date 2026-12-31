@@ -1,7 +1,10 @@
 # Output publication and recovery
 
 This page describes secguard 1.1.0 and later. Version 1.0.0 writes each export in
-place and has no completion marker.
+place and has no completion marker. Version 1.1.0 differs where the text below says so
+and in three more points: a failure always says `some exports may have changed`, a
+verification error does not name the artifact, and of two exports that are names of one
+new file only the second one stays, without an error.
 
 `scan check`, `scan normalize`, `report`, `policy show` and `incident start`
 prepare UTF-8 files in exclusive temporaries in the destination directory, flush
@@ -33,13 +36,20 @@ denies the write. On Windows, a program can also lock part of a file or map it i
 memory, which secguard notices only while writing. The command still ends with `2`,
 but earlier exports can already be new and a locked file can be left empty.
 
+Two exports with the same destination are refused with `2` before any export changes.
+Two names of a file that does not exist yet can look different until the first export
+is written, for example `report.json` and `REPORT.json` on macOS. The command then ends
+with `2`, and that first export is new.
+
 On macOS, secguard does not compare access control lists: a list set on the export
 itself is lost when the file is replaced.
 
 `scan check` renders every requested export, and stages those that it can replace,
-before publication. A failure up to that point leaves existing exports unchanged.
-Publication remains sequential: if a later export fails, earlier files may already be
-new. The command returns `2` without a success summary; rerun the entire selection.
+before publication. A failure up to that point leaves existing exports unchanged. If a
+file could not be prepared, the error says `no export changed`. Publication remains
+sequential: if a later export fails, earlier files may already be new, and the error says
+`some exports may have changed`. With `--minimize-metadata`, the error says neither.
+Every failure returns `2` without a success summary; rerun the entire selection.
 An interrupted process also requires operator review before consuming exports.
 
 ## Optional completion marker
@@ -67,11 +77,27 @@ without the option whose exports do not change, leaves a valid marker with an ea
 gate.
 
 Verification exits `0` for a complete set, including a preserved `BLOCK`; it exits
-`2` for invalid, missing or changed content. It opens every path that the marker
-names, network shares included. It refuses an artifact that is a link, and linked
-directories only below the current one. This command checks file integrity, not policy
-acceptance, provenance, authenticity or scanner coverage. Keep the check's original
-exit code when using this in CI. Consumers must opt into requiring the marker.
+`2` for invalid, missing or changed content, and the error names the artifact and what
+is wrong with it. It opens every path that the marker names, network shares included.
+It refuses an artifact that is now a link, because secguard wrote a file. It accepts a
+linked directory on the way to an artifact, because the digest covers the content
+behind it; version 1.1.0 refuses one below the current directory. This command checks
+file integrity, not policy acceptance, provenance, authenticity or scanner coverage.
+Keep the check's original exit code when using this in CI. Consumers must opt into
+requiring the marker.
+
+## Text that a CI runner reads as a command
+
+A CI runner reads the log of a step and takes some text as a command, for example
+`##[error]` on GitHub Actions and `##vso[task.complete]` on Azure Pipelines. A path, a
+rule, a waiver field or a file name can contain such text. secguard prints it with a
+backslash inside, as in `#\#[error]`: the runner ignores it and a reader still sees it.
+JSON on stdout has `#\u0023[error]` instead, which is the same data. Versions up to
+1.1.0 print the text unchanged.
+
+Exports keep the original text, so do not print one in a CI log. The error for a wrong
+command line also repeats its arguments unchanged. Do not let the shell expand file
+names that a pull request can choose.
 
 ## Failure boundaries
 
@@ -79,6 +105,11 @@ exit code when using this in CI. Consumers must opt into requiring the marker.
   from concurrent changes. Use an operator-controlled output directory and a
   single writer. Another command that edits an artifact makes its old marker
   fail digest verification.
+- The link guard checks the export and the directories between the current directory
+  and the export. It cannot do this for a path that enters a subfolder of the current
+  directory through a link from outside. Version 1.1.0 also misses a linked directory
+  when the path uses another name of the current directory, such as the `\\?\` prefix on
+  Windows.
 - There is no transaction or automatic rollback across files, directories or
   volumes. Temporary files stay on the destination filesystem; enough space
   for all staged content is required.

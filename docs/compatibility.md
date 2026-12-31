@@ -104,7 +104,12 @@ and retains the stronger of imported and catalog severity. It does not replay
 an authenticated historical decision. Use the OPA snapshot for reconciled
 statuses or the remediation exchange for an active-only handoff with its gate.
 
-The canonical, waiver, catalog and remediation models reject unknown fields.
+The canonical, waiver, catalog and remediation models reject unknown fields. After
+version 1.1.0, waiver and catalog files also reject what a review can miss: a key given
+twice, a merge of a list (`<<: [*a, *b]`), a line break that Git does not show, any YAML
+tag, an anchor without a value, and a quoted text over several lines when these are not
+indented more than its entry or when it is between brackets. A catalog then also rejects
+a key with a character that does not show or, in quotes, with a space at its start or end.
 Canonical reimport and the remediation exchange also reject scalar type
 coercions at their input boundaries. Waiver dates accept YAML dates or
 `YYYY-MM-DD` strings. A version label is not permission to add arbitrary fields.
@@ -155,7 +160,13 @@ issuer to verify them. Unmapped rules use the catalog fallback and carry
 `mapping: fallback`.
 
 A local `.secguard/rules.yaml` is never discovered automatically. `--rules`
-selects an override explicitly, and severity reductions produce a notice.
+selects an override explicitly, and severity reductions produce a notice. An entry
+replaces the packaged rule of the same name, and a detector block adds to the packaged
+one. After version 1.1.0, both also count in another spelling of the name. Letter case
+makes no difference, nor does the choice of space or punctuation between two words, but
+`slack-webhook` is not `SlackWebhook`. If a file has several spellings of a name, the
+exact one counts first. In 1.1.0, an entry in another spelling has no effect on a packaged
+rule, and names that differ only in letters outside `a-z` are the same name.
 
 When `--waivers` is omitted, an absent `.secguard/waivers.yaml` means no waivers
 and produces a notice. An explicitly selected file must exist, including the
@@ -163,7 +174,8 @@ default path when passed as an argument. Waiver-management commands require
 their selected file to exist, except `waivers add`, which can create it.
 
 Waiver matching is repository-relative: `*` stays within one path segment;
-`**` can cross directories. Detector-scoped waivers must collectively cover
+`**` can cross directories. After version 1.1.0, a path that ends in `/.` is refused;
+1.1.0 drops the dot, so `**/.` covers every file. Detector-scoped waivers must collectively cover
 every contributing rule. Partial coverage leaves the finding active. A
 `secret-type:` scope covers the canonical type across detectors.
 

@@ -132,39 +132,57 @@ def test_long_native_fingerprints_preserve_distinct_identity(tmp_path):
     assert len({finding.fingerprint for finding in findings}) == 2
 
 
-@pytest.mark.parametrize("kind", ["waiver", "catalog"])
-def test_policy_read_errors_are_input_errors(tmp_path, monkeypatch, kind):
-    path = tmp_path / "policy.yaml"
-    path.write_text("{}", encoding="utf-8")
-    original = Path.read_text
+def _add_waiver(path):
+    options = "--rule gitleaks:x --path a.py --reason Reviewed. --owner o --approver a"
+    dates = "--expires 2026-09-01 --today 2026-08-04"
+    arguments = ["waivers", "add", "--file", str(path), *options.split(), *dates.split()]
+    return runner.invoke(app, arguments)
+
+
+@pytest.mark.parametrize("kind", ["report", "waiver", "catalog", "new waiver file"])
+def test_file_errors_are_input_errors(tmp_path, monkeypatch, kind):
+    path = tmp_path / "input"
+    if kind != "new waiver file":
+        path.write_text("{}", encoding="utf-8")
+    original = Path.open
 
     def denied(candidate, *args, **kwargs):
         if candidate == path:
             raise PermissionError(13, "Permission denied")
         return original(candidate, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", denied)
-    if kind == "waiver":
+    monkeypatch.setattr(Path, "open", denied)
+    if kind == "report":
+        result = _scan(path)
+    elif kind == "waiver":
         result = runner.invoke(app, ["waivers", "check", "--file", str(path)])
-    else:
+    elif kind == "catalog":
         result = _scan(_report(tmp_path, []), "--rules", str(path))
+    else:
+        result = _add_waiver(path)
     assert result.exit_code == 2
-    assert "cannot read" in result.output
-    assert "Traceback" not in result.output
+    assert ("cannot write" if kind == "new waiver file" else "cannot read") in result.output
+    assert "[Errno 13]" in result.output
 
 
-def test_scaffold_write_error_is_an_input_error(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["x", "w"], ids=["new file", "with --force"])
+def test_scaffold_write_error_is_an_input_error(tmp_path, monkeypatch, mode):
+    arguments = ["init", str(tmp_path / "project"), "--ci", "none"]
+    if mode == "w":
+        assert runner.invoke(app, arguments).exit_code == 0
+        arguments.append("--force")
     original = Path.open
 
     def denied(candidate, *args, **kwargs):
-        if candidate.name == "waivers.yaml" and args and args[0] == "x":
+        if candidate.name == "waivers.yaml" and mode in (*args, kwargs.get("mode")):
             raise PermissionError(13, "Permission denied")
         return original(candidate, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", denied)
-    result = runner.invoke(app, ["init", str(tmp_path / "project"), "--ci", "none"])
+    result = runner.invoke(app, arguments)
     assert result.exit_code == 2
     assert "cannot write" in result.output
+    assert "[Errno 13]" in result.output
 
 
 def test_fallback_downgrade_is_disclosed(tmp_path):
@@ -361,6 +379,20 @@ def test_sarif_preserves_resolved_severity_and_portable_uri(tmp_path):
     assert urlsplit(uri).fragment == urlsplit(uri).query == ""
 
 
+def test_the_demo_refuses_a_used_folder_without_a_traceback(tmp_path):
+    (tmp_path / "kept.txt").write_text("kept")
+    demo = Path(__file__).resolve().parents[1] / "examples/demo/run.py"
+    result = subprocess.run(
+        [sys.executable, str(demo), "--secguard", sys.executable, "--output-dir", str(tmp_path)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "The output directory must be empty" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert [path.name for path in tmp_path.iterdir()] == ["kept.txt"]
+
+
 def test_actions_are_pinned_and_runtime_has_no_input_interpolation():
     root = Path(secguard.__file__).resolve().parents[2]
     documents = [root / "action.yml", *sorted((root / ".github" / "workflows").glob("*.yml"))]
@@ -390,6 +422,37 @@ def test_windows_junction_cannot_redirect_scaffold(tmp_path):
     initialized = runner.invoke(app, ["init", str(project), "--ci", "none"])
     assert initialized.exit_code == 2
     assert not (outside / "waivers.yaml").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows directory junction")
+def test_windows_junction_cannot_redirect_a_waiver_file(tmp_path, monkeypatch):
+    r"""Windows opens \??\C:\work as C:\work. Python takes it for a folder with the name `??`."""
+    project, outside = tmp_path / "project", tmp_path / "outside"
+    project.mkdir()
+    outside.mkdir()
+    link = str(project / "link")
+    command = ["cmd.exe", "/c", "mklink", "/J", link, str(outside)]
+    subprocess.run(command, check=True, capture_output=True, timeout=10)
+    monkeypatch.chdir(project)
+    for name in (link, "\\??\\" + link):
+        assert _add_waiver(name + "\\waivers.yaml").exit_code == 2
+    assert "prefix" in _add_waiver("\\??\\" + str(project / "waivers.yaml")).output
+    assert list(outside.iterdir()) == []
+
+
+def test_a_waiver_file_can_be_below_a_folder_that_the_account_cannot_examine(tmp_path, monkeypatch):
+    """On Windows an account can have rights in a folder and none in the one above it."""
+    closed = tmp_path / "closed"
+    (closed / "mine").mkdir(parents=True)
+    original = Path.stat
+
+    def denied(candidate, *args, **kwargs):
+        if candidate == closed:
+            raise PermissionError(13, "Permission denied")
+        return original(candidate, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied)
+    assert _add_waiver(closed / "mine" / "waivers.yaml").exit_code == 0
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX symlink/parent traversal")
@@ -426,7 +489,7 @@ def test_literal_tilde_cannot_bypass_output_guard(tmp_path, monkeypatch):
     assert not (outside / "out.sarif").exists()
 
 
-@pytest.mark.parametrize("kind", ["report", "waiver", "catalog", "output"])
+@pytest.mark.parametrize("kind", ["report", "waiver", "catalog", "output", "init", "add"])
 def test_filesystem_probe_errors_are_input_errors(tmp_path, monkeypatch, kind):
     report = _report(tmp_path, [])
     target = tmp_path / "policy.yaml" if kind in {"waiver", "catalog"} else report
@@ -447,10 +510,14 @@ def test_filesystem_probe_errors_are_input_errors(tmp_path, monkeypatch, kind):
         result = _scan(report, "--rules", str(target))
     elif kind == "output":
         result = _scan(report, "--sarif", str(target))
+    elif kind == "init":
+        result = runner.invoke(app, ["init", str(target), "--ci", "none"])
+    elif kind == "add":
+        result = _add_waiver(target)
     else:
         result = _scan(report)
     assert result.exit_code == 2
-    assert "Traceback" not in result.output
+    assert "[Errno 13]" in result.output
 
 
 def test_sarif_path_is_a_portable_uri(tmp_path):

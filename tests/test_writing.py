@@ -14,6 +14,7 @@ real-filesystem behaviour is covered wherever symlinks can actually be made.
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -92,6 +93,42 @@ def test_directories_above_the_working_directory_are_not_the_tools_business(tmp_
     _pretend_symlink(monkeypatch, tmp_path)
 
     assert_writable(working / "reports" / "out.sarif")  # must not raise
+
+
+@pytest.mark.parametrize("other_name", ["prefix", pytest.param("link", marks=SYMLINKS)])
+def test_another_name_of_the_working_directory_does_not_hide_a_link(
+    tmp_path, monkeypatch, other_name
+):
+    r"""Windows opens \\?\C:\work as C:\work. Linux and macOS open //work as /work."""
+    working, same = tmp_path / "checkout", tmp_path / "alias"
+    working.mkdir()
+    monkeypatch.chdir(working)
+    if other_name == "link":
+        same.symlink_to(working, target_is_directory=True)
+    else:
+        same = Path(("\\\\?\\" if os.name == "nt" else "/") + str(working))
+    assert_writable(same / "reports" / "out.sarif")  # must not raise
+    _pretend_symlink(monkeypatch, same / "reports")
+
+    with pytest.raises(UnsafeWriteError, match="symlinked directory"):
+        assert_writable(same / "reports" / "out.sarif")
+
+
+def test_a_link_back_to_the_working_directory_is_still_a_link(tmp_path, monkeypatch):
+    """The other name of the working directory is the outermost match, not this one inside it."""
+    working = tmp_path / "checkout"
+    working.mkdir()
+    link = working / "reports"
+    if os.name == "nt":  # a junction needs no privilege
+        command = ["cmd.exe", "/c", "mklink", "/J", str(link), str(working)]
+        subprocess.run(command, check=True, capture_output=True)
+    else:
+        link.symlink_to(working)
+    monkeypatch.chdir(working)
+    same = Path(("\\\\?\\" if os.name == "nt" else "/") + str(working))
+
+    with pytest.raises(UnsafeWriteError, match="symlinked directory"):
+        assert_writable(same / "reports" / "out.sarif")
 
 
 @SYMLINKS

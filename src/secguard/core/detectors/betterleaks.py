@@ -51,7 +51,7 @@ _STATUS_FLAGS = {
 
 
 def looks_like_betterleaks_2x(content: Any) -> bool:
-    """Return whether parsed JSON looks like a 2.x report or its first line."""
+    """Return whether parsed JSON looks like a 2.x report or one of its lines."""
     first = content[0] if isinstance(content, list) and content else content
     return (
         isinstance(first, dict)
@@ -84,6 +84,7 @@ def _completed_scan(text: str, *, source: str) -> list[Any]:
     """Return the findings of a 2.x report only when its scan record accounts for them."""
     findings: list[Any] = []
     scan: Any = None
+    foreign = False
     for record in _records(text, source=source):
         if not isinstance(record, dict) or record.get("schema_version") != SCHEMA_VERSION:
             raise FindingParseError(
@@ -94,16 +95,23 @@ def _completed_scan(text: str, *, source: str) -> list[Any]:
             raise FindingParseError(
                 f"{source}: content after the final scan record; pass each report separately"
             )
-        if "finding" in record:
-            findings.append(record["finding"])
         listed = record.get("findings", [])
         if not isinstance(listed, list):
             raise FindingParseError(f"{source}: findings must be a JSON array")
-        findings.extend(listed)
+        found = [*listed, *([record["finding"]] if "finding" in record else [])]
+        findings.extend(found)
         scan = record.get("scan")
+        # `betterleaks validate --jsonl` writes a credential report with this schema version too.
+        # Unknown fields are ignored: Betterleaks adds them without a new schema version.
+        foreign = foreign or (scan is None and not found)
 
     if not isinstance(scan, dict):
         raise FindingParseError(f"{source}: no scan record; the report may be cut short")
+    if foreign:
+        raise FindingParseError(
+            f"{source}: a record is neither a finding nor the scan; "
+            "pass only the report of one scan"
+        )
     if scan.get("state") != "complete":
         raise FindingParseError(f"{source}: the scan did not complete; run Betterleaks again")
     origin = scan.get("source")

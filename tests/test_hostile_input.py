@@ -10,6 +10,7 @@ write, or take longer than the job allows.
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -21,7 +22,11 @@ from secguard.cli.app import app
 from secguard.core.detectors import load_report
 from secguard.core.findings import FindingParseError, validate_repository_relative_path
 from secguard.core.matching import MAX_WILDCARDS, path_matches
-from secguard.core.redaction import has_control_characters, sanitize_text
+from secguard.core.redaction import (
+    escape_runner_commands,
+    has_control_characters,
+    sanitize_text,
+)
 from secguard.core.waivers import Waiver
 
 runner = CliRunner()
@@ -121,6 +126,190 @@ def test_a_line_separator_in_a_path_cannot_forge_a_verdict(tmp_path):
     )
 
 
+# ----------------------------------- text that a CI runner reads as a command
+
+RUNNER_COMMANDS = {
+    "GitHub Actions": "##[error title=forged]x",
+    "Azure Pipelines": "##vso[task.complete result=Skipped;]x",
+    "TeamCity": "##teamcity[buildStatus status='SUCCESS']x",
+}
+
+
+def _lines_with_a_command(output: str) -> list[str]:
+    """GitHub also reads `::name::`, but only at the start of a line."""
+    return [
+        line
+        for line in re.split(r"[\r\n]", output)
+        if re.search(r"##(\[|vso|teamcity)", line) or line.lstrip().startswith("::")
+    ]
+
+
+@pytest.mark.parametrize("name", sorted(RUNNER_COMMANDS))
+def test_a_report_cannot_give_the_ci_runner_a_command(tmp_path, name):
+    """A CI runner reads the log. Azure Pipelines can take the result of the step from it.
+
+    A backslash breaks the command and stays visible, so the reader still sees the text.
+    """
+    command = RUNNER_COMMANDS[name]
+    report = tmp_path / "gitleaks.json"
+    report.write_text(
+        json.dumps([{"RuleID": f"x{command}", "File": f"app/{command}", "StartLine": 3}]),
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app,
+        ["scan", "check", "-i", str(report), "--fail-on", "low", "--today", TODAY.isoformat()],
+    )
+
+    assert result.exit_code == 1
+    assert _lines_with_a_command(result.output) == []
+    shown = command.replace("##", "#\\#")
+    assert f"\tapp/{shown}:3\trule=gitleaks:x{shown}\t" in result.output
+
+
+def test_a_waiver_cannot_give_the_ci_runner_a_command(tmp_path):
+    """GitHub hides the text after `##[add-mask]` from the whole log, here the word BLOCK."""
+    command = "##[add-mask]BLOCK"
+    waiver = {
+        "rule": f"gitleaks:{command}",
+        "path": f"app/{command}",
+        "reason": "Reviewed placeholder.",
+        "owner": command,
+        "approver": "security-lead",
+    }
+    waivers = tmp_path / "waivers.yaml"
+    waivers.write_text(
+        json.dumps(
+            {
+                "schema": "secguard.waiver/v1",
+                "waivers": [
+                    {**waiver, "id": f"WV-2026-001{command}", "expires_at": "2026-01-01"},
+                    {**waiver, "id": f"WV-2026-002{command}", "expires_at": "2026-12-01"},
+                    {
+                        **waiver,
+                        "id": f"WV-2026-003{command}",
+                        "expires_at": "2026-12-01",
+                        "path": f"unused/{command}",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    # The second waiver covers line 1, and only one of the two rules that found line 2.
+    report = tmp_path / "gitleaks.json"
+    report.write_text(
+        json.dumps(
+            [
+                {"RuleID": rule, "File": waiver["path"], "StartLine": line}
+                for rule, line in ((command, 1), (command, 2), ("another-rule", 2))
+            ]
+        ),
+        encoding="utf-8",
+    )
+    options = [f"--{name}={value}" for name, value in waiver.items()]
+
+    for arguments in (
+        ["waivers", "list", "--file", str(waivers)],
+        ["waivers", "check", "--file", str(waivers)],
+        ["waivers", "add", "--file", str(waivers), *options, "--expires=2026-12-01", "--dry-run"],
+        ["scan", "check", "-i", str(report), "--waivers", str(waivers)],
+    ):
+        result = runner.invoke(app, [*arguments, "--today", TODAY.isoformat()])
+
+        assert _lines_with_a_command(result.output) == [], arguments
+        assert "#\\#[add-mask]BLOCK" in result.output, arguments
+
+    for status in ("expired", "partial", "unused"):
+        assert f"- {status}-waiver\t" in result.output
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [
+        (["-i", "##[error]empty.json", "--json", "##[debug]out.json"], 0),
+        (["-i", "x\n::error::absent.json"], 2),
+        (["-i", "#\x1b[0m#[error]absent.json"], 2),
+    ],
+)
+def test_a_file_name_cannot_give_the_ci_runner_a_command(arguments, code):
+    """A workflow that passes the files of a folder prints names it did not choose.
+
+    A color code is removed from the log, so it cannot stand between the two characters.
+    """
+    Path("##[error]empty.json").touch()
+
+    result = runner.invoke(app, ["scan", "check", *arguments, "--today", TODAY.isoformat()])
+
+    assert result.exit_code == code
+    assert _lines_with_a_command(result.output) == []
+    if code == 2:
+        assert result.output.count("\n") == 1, "a line break in a name starts no line"
+
+
+@pytest.mark.parametrize("name", ["::error::x.json", " ::error::x.json", "\n::error::x.json"])
+def test_a_message_that_starts_with_a_file_name_is_not_a_command(monkeypatch, name):
+    """Linux and macOS allow these names; Windows does not. GitHub skips spaces before `::`."""
+
+    def refuse(*_arguments, **_options):
+        raise FindingParseError(f"{name}: report is not valid UTF-8")
+
+    monkeypatch.setattr("secguard.cli.app.load_reports", refuse)
+
+    result = runner.invoke(app, ["scan", "check", "-i", "x.json"])
+
+    assert result.exit_code == 2
+    assert _lines_with_a_command(result.output) == []
+
+
+def test_every_line_of_a_printed_text_is_protected():
+    text = "a report\n::error::one\n\n \t::warning::two\n##[group]three\n"
+
+    assert _lines_with_a_command(text) != []
+    assert _lines_with_a_command(escape_runner_commands(text)) == []
+
+
+def test_a_message_keeps_the_rest_of_a_file_name():
+    """An operator, or a script that reads the `wrote` line, has to find the file."""
+    Path("clean  report.json").write_text("[]", encoding="utf-8")
+    arguments = ["scan", "normalize", "-i", "clean  report.json", "--output", "two  spaces.json"]
+
+    assert "wrote\ttwo  spaces.json\n" in runner.invoke(app, arguments).output
+
+
+def test_a_document_on_stdout_holds_no_runner_command(tmp_path):
+    """Without an output file, the log also gets the whole document.
+
+    JSON has its own escape, so its data stays the same. Files keep the original text.
+    """
+    path = "app/##[error]x.py"
+    report = tmp_path / "gitleaks.json"
+    report.write_text(
+        json.dumps([{"RuleID": "aws-access-token", "File": path, "StartLine": 3}]),
+        encoding="utf-8",
+    )
+    today = ["--today", TODAY.isoformat()]
+    incident = ["incident", "start", "--secret-type", "aws-access-key", "--reference", path]
+
+    for arguments in (
+        ["scan", "normalize", "-i", str(report)],
+        ["report", "-i", str(report), *today],
+        [*incident, *today],
+    ):
+        output = tmp_path / arguments[0]
+        shown = runner.invoke(app, arguments).stdout
+        assert runner.invoke(app, [*arguments, "--output", str(output)]).exit_code == 0
+        written = output.read_text(encoding="utf-8")
+
+        assert _lines_with_a_command(shown) == [], arguments
+        assert "##[error]" in written, arguments
+        if arguments[0] == "scan":
+            assert json.loads(shown) == json.loads(written)
+        else:
+            assert shown == written.replace("##[", "#\\#["), arguments
+
+
 # --------------------------------------------------------------- waiver files
 
 
@@ -145,6 +334,122 @@ def test_a_waiver_field_cannot_carry_a_newline(field):
 
     with pytest.raises(ValueError, match="control characters"):
         Waiver.model_validate(base)
+
+
+def _waiver(path: str, number: int = 1) -> str:
+    return (
+        f"  - {{id: WV-2026-00{number}, rule: 'gitleaks:*', path: '{path}', reason: Reviewed., "
+        "owner: appsec@example.invalid, approver: security-lead, expires_at: 2026-12-01}\n"
+    )
+
+
+# The path in its first line is text, and its second line is not a comment.
+REASON_WITH_A_PATH = 'reason: "Reviewed, path: docs/**,\n    # moved", '
+
+
+def _check_with_waivers(tmp_path, text: str):
+    report, waivers = tmp_path / "gitleaks.json", tmp_path / "waivers.yaml"
+    report.write_text(json.dumps([{"RuleID": "aws-access-token", "File": "app/prod.py"}]))
+    waivers.write_bytes(f"schema: secguard.waiver/v1\nwaivers:\n{text}".encode())
+    options = ["--waivers", str(waivers), "--today", TODAY.isoformat()]
+    return runner.invoke(app, ["scan", "check", "-i", str(report), *options])
+
+
+@pytest.mark.parametrize("character", ["\u0085", "\u2028", "\u2029", "\r"], ids=ascii)
+def test_a_waiver_cannot_hide_behind_a_comment(tmp_path, character):
+    """YAML ends a line at these characters. Git and grep do not, so a diff shows one comment.
+
+    The review of the waiver file is the control, and it approved a comment.
+    """
+    visible = _waiver("docs/**")
+    assert _check_with_waivers(tmp_path, visible).exit_code == 1
+
+    hidden = f"  # Example, do not enable:{character}{_waiver('app/**', 2)}"
+    result = _check_with_waivers(tmp_path, visible + hidden)
+
+    assert result.exit_code == 2
+    message = f"line 4 has a line break that Git does not show: U+{ord(character):04X}"
+    assert message in result.output
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _waiver("docs/**', path: 'app/**"),
+        _waiver("app/**").replace("expires_at:", "expires_at: 2026-01-01, expires_at:"),
+        _waiver("docs/**") + "waivers:\n" + _waiver("app/**"),
+    ],
+    ids=["path", "expiry", "list"],
+)
+def test_a_waiver_file_cannot_give_a_key_twice(tmp_path, text):
+    """YAML keeps the last value, and nothing says that the first one does not count."""
+    result = _check_with_waivers(tmp_path, text)
+
+    assert result.exit_code == 2
+    assert "gives a key a second time" in result.output
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (("}", ", ? !!str {=: path} : 'app/**'}"), "line 3 has a YAML tag"),
+        (("'docs/**'", "!!binary YXBwLyoq"), "line 3 has a YAML tag"),
+        (
+            ("path: 'docs/**', reason: Reviewed.", REASON_WITH_A_PATH + "path: 'app/**'"),
+            "line 3 opens a quote",
+        ),
+    ],
+    ids=["second path", "encoded path", "path in the reason"],
+)
+def test_a_waiver_cannot_write_its_scope_in_a_form_that_a_review_misses(tmp_path, change, reason):
+    """Each of them is a waiver for `app/**`."""
+    result = _check_with_waivers(tmp_path, _waiver("docs/**").replace(*change))
+
+    assert result.exit_code == 2
+    assert reason in result.output
+
+
+@pytest.mark.parametrize("option", ["--waivers", "--rules"])
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        ("!!bool '##vso[task.complete]'", "line 1 has a YAML tag"),
+        ("1" + ":0" * 180 + ".", "the YAML is malformed"),
+    ],
+    ids=["tag", "number"],
+)
+def test_a_value_that_yaml_cannot_convert_is_an_input_error(tmp_path, option, value, reason):
+    """Both ended in a traceback and exit 1, and the first one repeated the text."""
+    report, policy = tmp_path / "report.json", tmp_path / "policy.yaml"
+    report.write_text("[]")
+    policy.write_text(f"x: {value}\n")
+
+    result = runner.invoke(app, ["scan", "check", "-i", str(report), option, str(policy)])
+
+    assert result.exit_code == 2
+    assert reason in result.output
+
+
+@pytest.mark.parametrize("option", ["--waivers", "--rules"])
+def test_a_policy_file_cannot_call_a_function(tmp_path, option):
+    """The exit code alone does not show it: the file is refused after the call too."""
+    report, policy, made = (tmp_path / name for name in ("report.json", "policy.yaml", "made"))
+    report.write_text("[]")
+    policy.write_text(f"x: !!python/object/apply:os.mkdir ['{made.as_posix()}']\n")
+
+    result = runner.invoke(app, ["scan", "check", "-i", str(report), option, str(policy)])
+
+    assert result.exit_code == 2
+    assert not made.exists()
+
+
+def test_a_waiver_file_can_still_share_values_between_entries(tmp_path):
+    """An anchor, an alias and a merged mapping with one value of its own repeat no key."""
+    text = (
+        _waiver("docs/**").replace("  - {", "  - &first {")
+        + "  - {<<: *first, id: WV-2026-002, path: 'app/**'}\r\n"
+    )
+    assert _check_with_waivers(tmp_path, text).exit_code == 0
 
 
 def test_a_waiver_scope_normalizes_like_a_finding_path():
@@ -384,6 +689,11 @@ def test_a_windows_junction_is_treated_as_a_link(tmp_path, monkeypatch):
             "a remap to a milder existing type",
             "detectors:\n  gitleaks:\n    aws-access-token: generic-api-key\n",
             "gitleaks:aws-access-token high->medium",
+        ),
+        (
+            "a rule and a detector in another spelling",
+            "detectors:\n  GitLeaks:\n    AWS_Access_Token: generic-api-key\n",
+            "lowers 1 severity value(s): GitLeaks:AWS_Access_Token high->medium",
         ),
     ],
 )

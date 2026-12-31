@@ -211,4 +211,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        raise SystemExit(f"Demo failed: {exc}") from exc

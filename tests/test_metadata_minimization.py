@@ -219,6 +219,17 @@ def test_processing_diagnostics_and_write_notices_omit_input_text(tmp_path):
     )
     assert result.exit_code == 0
     assert CANARY not in result.output
+    raw.write_text("")
+    result = runner.invoke(app, ["scan", "normalize", "-i", str(raw), "--minimize-metadata"])
+    assert "details omitted by metadata policy" in result.output
+    assert CANARY not in result.output
+
+
+def test_the_notice_of_an_absent_default_waiver_file_is_kept(inputs):
+    """It names only the default path. The generic text sent the operator to look at the report."""
+    result = runner.invoke(app, ["scan", "check", "--input", str(inputs[0]), "--minimize-metadata"])
+    assert "no waiver file at .secguard/waivers.yaml; continuing with zero waivers" in result.output
+    assert "requires review" not in result.output
 
 
 @pytest.mark.parametrize("message", ["legitimate summary", "日本語 ação", "A" * 3000])

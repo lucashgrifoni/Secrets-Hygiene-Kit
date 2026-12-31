@@ -115,6 +115,14 @@ would otherwise look clean. Reports from the Betterleaks Go SDK have no scan
 record and are refused, except an empty list, which is also a clean 1.x report.
 Use waivers instead of removing findings from a report.
 
+Do not join other output to a JSON Lines report. After version 1.1.0, a record that is
+neither a finding nor the scan exits with `2`, such as the result of
+`betterleaks validate --jsonl` or an empty list of findings without the scan. 1.1.0
+ignores such a record before the scan record. With automatic detection it refuses a
+report that starts with the result of `validate`.
+Fields that secguard does not know are ignored, because Betterleaks adds them without
+changing the schema version.
+
 `complete` does not mean that everything was read. Betterleaks skips files it
 cannot open, damaged archives, and commits and files over its limits. The report
 does not mention them; the scanner log usually does, so check it for skipped

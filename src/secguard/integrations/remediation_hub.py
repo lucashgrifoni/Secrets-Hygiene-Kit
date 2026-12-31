@@ -10,7 +10,6 @@ import os
 import re
 import sqlite3
 import sys
-import tempfile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -25,7 +24,13 @@ from secguard.core.remediation import (
     load_remediation_file,
     playbook_url,
 )
-from secguard.core.writing import UnsafeWriteError, assert_output_paths, assert_writable, is_link
+from secguard.core.writing import (
+    UnsafeWriteError,
+    _open_temporary,
+    assert_output_paths,
+    assert_writable,
+    is_link,
+)
 
 HUB_VERSION = "0.1.0"
 HUB_SOURCE_REVISION = "fbd3b004b5eb7a3b5ffd29a83070292d4cadbf99"
@@ -506,25 +511,15 @@ def _write_output(output: Path, receipt: dict) -> None:
     _guard_file(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     _guard_file(output)
-    temporary: Path | None = None
+    temporary, stream = _open_temporary(output, private=True)
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=output.parent,
-            prefix=".secguard-hub-",
-            suffix=".json",
-            delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
+        with stream:
             json.dump(receipt, stream, ensure_ascii=True, indent=2)
             stream.write("\n")
         _guard_file(output)
         os.replace(temporary, output)
-        temporary = None
     finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:

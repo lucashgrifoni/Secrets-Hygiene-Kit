@@ -152,7 +152,7 @@ def read_report_text(path: Path) -> str:
             "have the detector write UTF-8, which is what every supported format uses"
         ) from exc
     except OSError as exc:
-        raise FindingParseError(f"cannot read report {path}: {exc.strerror or exc}") from exc
+        raise FindingParseError(f"cannot read report {path}: {exc}") from exc
 
 
 def detect_format(text: str, *, source: Path | str) -> str:

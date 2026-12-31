@@ -20,6 +20,7 @@ from typer.testing import CliRunner
 
 from secguard.cli.app import app
 from secguard.core import writing
+from secguard.integrations import remediation_hub as bridge
 
 
 @pytest.mark.parametrize(
@@ -410,11 +411,7 @@ def _rights_of_everyone(directory: Path, *rights: str) -> Iterator[None]:
         _icacls(directory, "/reset", "/T")
 
 
-@pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
-def test_a_windows_directory_that_refuses_new_files_gets_its_set(tmp_path, monkeypatch):
-    directory = tmp_path / "reports"
-    export, marker = directory / "report.json", directory / "manifest"
-    writing.write_outputs([(export, "old")], manifest=marker)
+def _stop_at_the_third_refusal(monkeypatch) -> None:
     os_open, refused = os.open, []
 
     def count_refusals(file, *options, **more):
@@ -426,6 +423,14 @@ def test_a_windows_directory_that_refuses_new_files_gets_its_set(tmp_path, monke
             raise
 
     monkeypatch.setattr(os, "open", count_refusals)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
+def test_a_windows_directory_that_refuses_new_files_gets_its_set(tmp_path, monkeypatch):
+    directory = tmp_path / "reports"
+    export, marker = directory / "report.json", directory / "manifest"
+    writing.write_outputs([(export, "old")], manifest=marker)
+    _stop_at_the_third_refusal(monkeypatch)
     # The directory can be read; files that are already there can be read, changed and deleted.
     with _rights_of_everyone(directory, "(RX)", "(OI)(IO)(M)"):
         writing.write_outputs([(export, "new")], manifest=marker)
@@ -433,6 +438,19 @@ def test_a_windows_directory_that_refuses_new_files_gets_its_set(tmp_path, monke
         assert writing.verify_output_manifest(marker)["complete"] is True
         with pytest.raises(PermissionError):
             (directory / "another.json").write_text("new")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows access control lists")
+def test_the_hub_bridge_ends_in_a_windows_directory_that_refuses_new_files(tmp_path, monkeypatch):
+    """The bridge replaces its preview or fails, and a failure keeps the previous one."""
+    preview = tmp_path / "hub" / "preview.json"
+    bridge._write_output(preview, {"run": "old"})
+    _stop_at_the_third_refusal(monkeypatch)
+    with _rights_of_everyone(preview.parent, "(RX)", "(OI)(IO)(M)"):
+        with pytest.raises(PermissionError):
+            bridge._write_output(preview, {"run": "new"})
+        assert [path.name for path in preview.parent.iterdir()] == ["preview.json"]
+    assert json.loads(preview.read_text()) == {"run": "old"}
 
 
 def _write_and_update_a_set(directory: Path) -> None:
@@ -640,8 +658,61 @@ def test_an_error_names_the_requested_file_and_not_the_temporary_one(
     assert result.exit_code == 2
     error = next(line for line in result.output.splitlines() if "Permission denied" in line)
     assert refused in error
+    assert f"[Errno {errno.EACCES}]" in error
     assert ".sg-" not in error
     assert "None" not in error
+
+
+@pytest.mark.parametrize(
+    ("step", "answer"),
+    [("_stage_output", "no export changed"), ("_publish", "some exports may have changed")],
+)
+def test_a_failure_says_if_exports_may_have_changed(tmp_path, monkeypatch, step, answer):
+    """When nothing changed, the exports and the marker of the previous run are still valid."""
+    report, export, original = tmp_path / "input", tmp_path / "b.sarif", getattr(writing, step)
+    report.write_text("[]")
+
+    def fail(path, *args, **more):
+        if path == export:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return original(path, *args, **more)
+
+    monkeypatch.setattr(writing, step, fail)
+    exports = ["--json", str(tmp_path / "a.json"), "--sarif", str(export)]
+    result = CliRunner().invoke(app, ["scan", "check", "--input", str(report), *exports])
+    assert result.exit_code == 2
+    assert f"b.sarif'; {answer}" in result.output
+    assert (tmp_path / "a.json").exists() == (step == "_publish")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses characters in a name")
+@pytest.mark.parametrize("command", ["check", "normalize"])
+def test_a_name_that_windows_refuses_is_shown(tmp_path, command):
+    report = tmp_path / "input"
+    report.write_text("[]")
+    option = "--json" if command == "check" else "--output"
+    result = CliRunner().invoke(
+        app, ["scan", command, "--input", str(report), option, str(tmp_path / "a|b.json")]
+    )
+    assert result.exit_code == 2
+    assert "a|b.json" in result.output
+
+
+@pytest.mark.parametrize(
+    "name", ["\\\\?\\{}", "{}::$DATA", "{}"], ids=["prefix", "stream", "letter case"]
+)
+def test_two_names_of_one_new_export_are_refused(tmp_path, name):
+    """The second export replaced the first one, and the run ended with success."""
+    first, marker = tmp_path / "findings.json", tmp_path / "manifest"
+    second = Path(name.format(tmp_path / "FINDINGS.json"))
+    first.touch()
+    if not second.exists():
+        pytest.skip("two different files on this system")
+    first.unlink()
+    with pytest.raises(writing.UnsafeWriteError, match="conflicting output destinations"):
+        writing.write_outputs([(first, "first"), (second, "second")], manifest=marker)
+    assert not marker.exists()
+    assert not first.exists() or first.read_text() == "first"
 
 
 def test_an_old_marker_that_cannot_be_invalidated_is_named_and_stays_valid(tmp_path, monkeypatch):
@@ -679,7 +750,7 @@ def test_marker_checks_exact_utf8_bytes_and_detects_a_stale_or_modified_set(tmp_
     assert result["artifacts"][0]["bytes"] == len(content)
     for changed in (b"modified by a later run", content.swapcase()):
         artifact.write_bytes(changed)
-        with pytest.raises(writing.UnsafeWriteError, match="incomplete"):
+        with pytest.raises(writing.UnsafeWriteError, match="changed export"):
             writing.verify_output_manifest(marker)
 
 
@@ -704,6 +775,7 @@ def test_untrusted_marker_fails_closed(tmp_path, payload):
         ("marker", "artifacts", []),
         ("artifact", "path", "report"),  # it exists, but the path is not absolute
         ("artifact", "bytes", True),  # equal to 1, the size of the report
+        ("artifact", "bytes", 0),  # no export is empty, and Linux gives this size for /proc files
         ("artifact", "note", "an unknown field"),
     ],
 )
@@ -714,12 +786,19 @@ def test_a_marker_with_one_wrong_field_is_refused(tmp_path, monkeypatch, part, f
     document = writing.verify_output_manifest(marker)
     (document if part == "marker" else document["artifacts"][0])[field] = value
     marker.write_text(json.dumps(document))
-    with pytest.raises(writing.UnsafeWriteError, match="incomplete"):
+    with pytest.raises(writing.UnsafeWriteError, match="not a secguard.outputs/v1 marker"):
         writing.verify_output_manifest(marker)
 
 
-@pytest.mark.parametrize("problem", ["repeated file", "too long", "link"])
-def test_a_marker_that_is_right_field_by_field_can_still_be_refused(tmp_path, problem):
+@pytest.mark.parametrize(
+    ("problem", "reason"),
+    [
+        ("repeated file", "export listed twice"),
+        ("too long", "not a secguard.outputs/v1 marker"),
+        ("link", "export is a link"),
+    ],
+)
+def test_a_marker_that_is_right_field_by_field_can_still_be_refused(tmp_path, problem, reason):
     export, marker = tmp_path / "report", tmp_path / "manifest"
     writing.write_outputs([(export, "x")], manifest=marker)
     document = writing.verify_output_manifest(marker)
@@ -733,8 +812,116 @@ def test_a_marker_that_is_right_field_by_field_can_still_be_refused(tmp_path, pr
             pytest.skip(f"cannot create symbolic links: {exc}")
     padding = " " * (1024 * 1024) if problem == "too long" else ""
     marker.write_text(json.dumps(document) + padding)
-    with pytest.raises(writing.UnsafeWriteError):
+    with pytest.raises(writing.UnsafeWriteError, match=reason):
         writing.verify_output_manifest(marker)
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        (lambda export, marker: marker.unlink(), "No such file or directory: '{marker}'"),
+        (lambda export, marker: marker.write_text(""), "the marker is empty"),
+        (lambda export, marker: marker.write_text("{}"), "not a secguard.outputs/v1 marker"),
+        (lambda export, marker: export.unlink(), "missing export: {export}"),
+        (lambda export, marker: export.write_text("another report"), "changed export: {export}"),
+    ],
+    ids=["no marker", "empty marker", "another document", "export deleted", "export changed"],
+)
+def test_verification_says_what_is_wrong(tmp_path, monkeypatch, damage, reason):
+    """With one text for every problem, a mistyped name looked like a damaged set."""
+    monkeypatch.chdir(tmp_path)
+    export, marker = tmp_path / "two  spaces.json", Path("marker.json")
+    writing.write_outputs([(export, "new")], manifest=marker)
+    damage(export, marker)
+    result = CliRunner().invoke(app, ["scan", "verify-outputs", "--manifest", str(marker)])
+    assert result.exit_code == 2
+    assert reason.format(export=export.as_posix(), marker=marker) in result.output
+
+
+def test_an_export_that_cannot_be_read_is_named(tmp_path, monkeypatch):
+    """Without a name, the reader would look at the marker. Windows gives none for a locked file."""
+    export, marker = tmp_path / "report.json", tmp_path / "marker.json"
+    writing.write_outputs([(export, "new")], manifest=marker)
+
+    def refuse(*_):
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(writing.hashlib, "file_digest", refuse)
+    result = CliRunner().invoke(app, ["scan", "verify-outputs", "--manifest", str(marker)])
+    assert result.exit_code == 2
+    assert "Permission denied" in result.output
+    assert "report.json" in result.output
+
+
+def test_an_export_of_another_size_is_refused_without_reading_it(tmp_path, monkeypatch):
+    """It can be very large, or on a slow network share."""
+    export, marker = tmp_path / "report", tmp_path / "manifest"
+    writing.write_outputs([(export, "x")], manifest=marker)
+    export.write_text("a longer report")
+    original = Path.open
+
+    class Unread(io.FileIO):
+        def readinto(self, _):
+            pytest.fail("the export was read")
+
+    def open_file(path, *mode):
+        return io.BufferedReader(Unread(path)) if path == export else original(path, *mode)
+
+    monkeypatch.setattr(Path, "open", open_file)
+    with pytest.raises(writing.UnsafeWriteError, match="changed export"):
+        writing.verify_output_manifest(marker)
+
+
+def test_a_set_behind_a_linked_directory_is_complete_from_any_directory(tmp_path, monkeypatch):
+    """The digest proves the content. The link can be the operator's own layout."""
+    volume, link, marker = [tmp_path / name for name in ("volume", "reports", "manifest")]
+    volume.mkdir()
+    if os.name == "nt":  # a junction needs no privilege
+        command = ["cmd.exe", "/c", "mklink", "/J", str(link), str(volume)]
+        subprocess.run(command, check=True, capture_output=True)
+    else:
+        link.symlink_to(volume)
+    writing.write_outputs([(link / "report", "x")], manifest=marker)
+    for directory in (tmp_path, volume):
+        monkeypatch.chdir(directory)
+        result = CliRunner().invoke(app, ["scan", "verify-outputs", "--manifest", str(marker)])
+        assert result.exit_code == 0, directory
+
+
+@pytest.mark.parametrize(("terminal", "exit_code"), [(True, 2), (False, 0)])
+def test_a_marker_can_come_from_a_pipe_but_not_from_a_terminal(
+    tmp_path, monkeypatch, terminal, exit_code
+):
+    """A terminal, such as CON or /dev/tty, would wait for the keyboard for ever."""
+    marker = tmp_path / "manifest"
+    writing.write_outputs([(tmp_path / "report", "x")], manifest=marker)
+    original, stream = Path.open, io.BytesIO(marker.read_bytes())
+    stream.isatty = lambda: terminal
+    monkeypatch.setattr(
+        Path, "open", lambda path, *mode: stream if path.name == "CON" else original(path, *mode)
+    )
+    result = CliRunner().invoke(app, ["scan", "verify-outputs", "--manifest", "CON"])
+    assert result.exit_code == exit_code
+    assert ("terminal" in result.output) == terminal
+
+
+def test_the_screen_is_not_a_marker():
+    """Windows refuses to read CONOUT$ with an error that is not a filesystem error."""
+    result = CliRunner().invoke(app, ["scan", "verify-outputs", "--manifest", "CONOUT$"])
+    assert result.exit_code == 2, result.exception
+
+
+def test_a_marker_cannot_forge_a_line_of_the_answer(tmp_path):
+    """Whoever can write to the folder can also put any text in the marker."""
+    export, marker = tmp_path / "report.json", tmp_path / "marker.json"
+    writing.write_outputs([(export, "new")], manifest=marker)
+    document = writing.verify_output_manifest(marker)
+    document["artifacts"][0]["path"] += "\ncomplete: 1 artifact(s); gate=PASS\x1b[2J"
+    marker.write_text(json.dumps(document))
+    result = CliRunner().invoke(app, ["scan", "verify-outputs", "--manifest", str(marker)])
+    assert result.exit_code == 2
+    assert result.output.startswith("output verification failed: ")
+    assert [result.output.count(character) for character in ("\n", "\x1b")] == [1, 0]
 
 
 def test_cli_marker_distinguishes_complete_blocked_artifacts_from_passing_policy(tmp_path):

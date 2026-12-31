@@ -16,6 +16,7 @@ from secguard.core.findings import FindingError, validate_repository_relative_pa
 from secguard.core.reconcile import ScanOutcome
 
 MAX_EXCHANGE_BYTES = 16 * 1024 * 1024
+MAX_EXCHANGE_FINDINGS = 10_000
 REPOSITORY_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
 SLUG_PATTERN = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 VERSION_PATTERN = r"[0-9]+\.[0-9]+\.[0-9]+"
@@ -73,7 +74,7 @@ class RemediationDocument(RemediationModel):
     checked_on: date
     gate: RemediationGate
     omitted_waived: int = Field(ge=0)
-    findings: list[RemediationFinding] = Field(max_length=10000)
+    findings: list[RemediationFinding] = Field(max_length=MAX_EXCHANGE_FINDINGS)
 
     @field_validator("repository")
     @classmethod
@@ -110,6 +111,11 @@ def build_remediation_document(
     """
     if outcome.checked_on is None:
         raise FindingError("remediation export requires a checked date")
+    if len(outcome.active) > MAX_EXCHANGE_FINDINGS:
+        raise FindingError(
+            f"remediation export accepts at most {MAX_EXCHANGE_FINDINGS} active findings; "
+            f"this check has {len(outcome.active)}"
+        )
     try:
         findings = []
         for result in outcome.active:

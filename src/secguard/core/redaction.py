@@ -146,6 +146,29 @@ def sanitize_text(value: object, *, max_length: int = MAX_TEXT_LENGTH) -> str:
     return text
 
 
+def single_line(text: str) -> str:
+    """Replace what ends, colors or reorders a line, and keep the rest of a file name."""
+    return _CONTROL_OR_ESCAPE.sub(" ", _ANSI_ESCAPE.sub(" ", text))
+
+
+# Printed text that a CI runner takes as a command: `##[name]` anywhere in a line
+# and `::name::` at its start on GitHub Actions, `##vso[name]` on Azure Pipelines,
+# which also warns about `##vso` alone, and `##teamcity[name]` on TeamCity.
+_RUNNER_COMMAND = re.compile(
+    r"#(?=#(?:\[|vso|teamcity))|^[^\S\n]*:(?=:)", re.IGNORECASE | re.MULTILINE
+)
+
+
+def escape_runner_commands(text: str) -> str:
+    """Break the commands that a CI runner would read in printed text.
+
+    Such a command can hide a line of the log, add an annotation or, on Azure
+    Pipelines, replace the result of a blocked step. The backslash that breaks it is
+    visible, so a reader still sees what the report holds.
+    """
+    return _RUNNER_COMMAND.sub(r"\g<0>\\", text)
+
+
 def sanitize_commit(value: object) -> str | None:
     """Return a commit identifier only when it looks like a hexadecimal hash."""
     if not isinstance(value, str):
