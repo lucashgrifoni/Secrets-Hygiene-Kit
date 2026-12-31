@@ -8,6 +8,8 @@ lifecycle fails closed.
 
 from __future__ import annotations
 
+import re
+import textwrap
 from collections.abc import Sequence
 from datetime import date, datetime
 from pathlib import Path
@@ -22,6 +24,7 @@ from secguard.core.matching import (
     path_matches,
     rule_matches,
 )
+from secguard.core.policy_yaml import PolicyTextError, load_policy_yaml
 from secguard.core.redaction import has_control_characters, validation_error_details
 from secguard.core.writing import UnsafeWriteError, assert_writable
 
@@ -142,6 +145,9 @@ class Waiver(BaseModel):
         collapsed = "/".join(segments)
         if not collapsed:
             raise ValueError("path cannot be empty")
+        # Without its last dot, `**/.` is `**`: every file, and it does not look like it.
+        if normalized.rstrip("/").endswith("/."):
+            raise ValueError('path cannot end in "/."')
 
         try:
             assert_pattern_is_simple(collapsed, field="waiver path")
@@ -258,7 +264,8 @@ class WaiverDocument(BaseModel):
         sequences = [
             int(suffix)
             for waiver in self.waivers
-            if waiver.id.startswith(prefix) and (suffix := waiver.id[len(prefix) :]).isdigit()
+            if waiver.id.startswith(prefix)
+            and re.fullmatch(r"\d{1,99}", suffix := waiver.id[len(prefix) :])
         ]
         return f"{prefix}{max(sequences, default=0) + 1:03d}"
 
@@ -275,14 +282,16 @@ def load_waiver_file(path: Path) -> WaiverDocument:
     # waiver date into a traceback and exit 1, which reads as "the gate blocked"
     # rather than "fix your file".
     try:
-        content = yaml.safe_load(path.read_text(encoding="utf-8"))
+        content = load_policy_yaml(path.read_bytes())
+    except PolicyTextError as exc:
+        raise WaiverParseError(f"cannot accept waiver file {path}: {exc}") from exc
     except (yaml.YAMLError, ValueError, RecursionError) as exc:
         raise WaiverParseError(
             f"cannot parse waiver file {path}: the YAML is malformed or holds a value "
             "no date can represent, such as 2026-02-30"
         ) from exc
     except OSError as exc:
-        raise WaiverParseError(f"cannot read waiver file {path}: {exc.strerror}") from exc
+        raise WaiverParseError(f"cannot read waiver file {path}: {exc}") from exc
 
     if content is None:
         content = {}
@@ -343,15 +352,55 @@ def add_waiver(
         raise WaiverPolicyError(f"invalid waiver: {details}") from exc
 
     updated = new_waiver_document([*document.waivers, waiver])
+    text = None
+    if path.exists():
+        text = _add_to_text(path, updated)
+        if text is None:
+            warnings.append(
+                f"adding this entry rewrites {path} without its comments and layout, "
+                "because it does not end with a list in block style"
+            )
 
     if not dry_run:
-        write_waiver_file(path, updated)
+        write_waiver_file(path, updated, text)
 
     return waiver, warnings
 
 
-def write_waiver_file(path: Path, document: WaiverDocument) -> None:
-    """Write a waiver document with the standard header, creating parent directories."""
+def _add_to_text(path: Path, document: WaiverDocument) -> str | None:
+    """Return the text of a file with the last waiver of the document added at its end.
+
+    What a person wrote stays as it is, because the comments are part of the review.
+    Return None when the new text would not hold exactly this document.
+    """
+    text = path.read_bytes().decode("utf-8")  # read_text would turn CRLF into LF
+    text = text.replace("\nwaivers: []", "\nwaivers:")  # `secguard init` writes an empty list
+    dash = re.search(r"^( *)-\s", text, re.MULTILINE)
+    entry = _to_yaml([document.waivers[-1].model_dump()])
+    entry = textwrap.indent(entry, dash[1] if dash else "")
+    if re.search(r"^ *#.*\n?\Z", text, re.MULTILINE):
+        entry = "\n" + entry  # without it, that comment would seem to describe the new entry
+    if not text.endswith("\n"):
+        entry = "\n" + entry
+    if "\r\n" in text:
+        entry = entry.replace("\n", "\r\n")
+    text += entry
+    try:
+        added = WaiverDocument.model_validate(load_policy_yaml(text.encode())) == document
+    except (yaml.YAMLError, ValueError):
+        added = False
+    return text if added else None
+
+
+def _to_yaml(content: object) -> str:
+    return yaml.safe_dump(content, sort_keys=False, allow_unicode=True, default_flow_style=False)
+
+
+def write_waiver_file(path: Path, document: WaiverDocument, text: str | None = None) -> None:
+    """Write a waiver document, creating parent directories.
+
+    Without a text for it, the file gets the standard header and layout.
+    """
     try:
         assert_writable(path)
     except UnsafeWriteError as exc:
@@ -361,13 +410,13 @@ def write_waiver_file(path: Path, document: WaiverDocument) -> None:
         "schema": document.schema_version,
         "waivers": [waiver.model_dump(mode="python") for waiver in document.waivers],
     }
-    body = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    text = text or f"{WAIVER_FILE_HEADER}\n{_to_yaml(payload)}"
 
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{WAIVER_FILE_HEADER}\n{body}", encoding="utf-8", newline="\n")
+        path.write_text(text, encoding="utf-8", newline="\n")
     except OSError as exc:
-        raise WaiverPolicyError(f"cannot write waiver file {path}: {exc.strerror}") from exc
+        raise WaiverPolicyError(f"cannot write waiver file {path}: {exc}") from exc
 
 
 def _validate_expiry_policy(expires_at: date, today: date) -> list[str]:

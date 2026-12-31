@@ -124,9 +124,35 @@ def test_a_completed_scan_is_read_in_both_shapes(tmp_path, monkeypatch, shape, r
     assert (first.verified, first.severity) == (None, "high")
 
 
+def test_findings_in_one_record_and_the_scan_in_the_next_are_read():
+    """1.1.0 reads this shape, and the scan record still accounts for every finding."""
+    text = record(findings=[finding()]) + "\n" + record(scan=ONE)
+    Path("report.jsonl").write_text(text, encoding="utf-8")
+
+    assert len(load_report(Path("report.jsonl")).findings) == 1
+
+
 @pytest.mark.parametrize("kind", ["filesystem", "git"])
 def test_folder_and_git_scans_are_read(kind):
     text = record(findings=[finding()], scan=ONE | {"source": {"type": kind}})
+    Path("report.json").write_text(text, encoding="utf-8")
+
+    assert len(load_report(Path("report.json")).findings) == 1
+
+
+GROWN = ONE | {"source": {"type": "git", "metadata": {"git.commits_scanned": 12}}}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        record(findings=[finding(added=CANARY)], scan=GROWN, added=CANARY),
+        record(finding=finding(added=CANARY), added=CANARY) + "\n" + record(scan=GROWN),
+    ],
+    ids=SHAPES,
+)
+def test_fields_added_to_schema_version_1_are_ignored(text):
+    """Betterleaks adds fields without a new version, such as `source.metadata` after 2.0.3."""
     Path("report.json").write_text(text, encoding="utf-8")
 
     assert len(load_report(Path("report.json")).findings) == 1
@@ -360,6 +386,8 @@ def test_a_document_that_names_another_schema_keeps_it():
 
 
 MASKED = "masked by --redact; scan again with --silent and without --redact"
+# `betterleaks validate --jsonl` writes this: the same schema version, without a location.
+LIVE_CREDENTIAL = record(rule_id="github-pat", analysis=analysis("valid"))
 UNUSABLE = {
     "no scan record": (record(findings=[]), "no scan record"),
     "scan is not an object": (record(findings=[], scan=[CANARY]), "no scan record"),
@@ -468,6 +496,22 @@ UNUSABLE = {
     "line with a later schema": (
         "\n".join([record(finding=finding()), record(schema_version="2", scan=ONE)]),
         "schema_version",
+    ),
+    "live credential before a clean scan": (
+        LIVE_CREDENTIAL + "\n" + record(scan=COMPLETE),
+        "neither a finding nor the scan",
+    ),
+    "live credential after a finding": (
+        "\n".join([record(finding=finding()), LIVE_CREDENTIAL, record(scan=ONE)]),
+        "neither a finding nor the scan",
+    ),
+    "live credential with an empty scan": (
+        record(rule_id="github-pat", scan=None) + "\n" + record(scan=COMPLETE),
+        "neither a finding nor the scan",
+    ),
+    "live credential with no findings": (
+        record(rule_id="github-pat", findings=[]) + "\n" + record(scan=COMPLETE),
+        "neither a finding nor the scan",
     ),
     "array of 2.x findings from the Go SDK": (json.dumps([finding()]), "missing a file path"),
     "line after the scan record": (

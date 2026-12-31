@@ -89,11 +89,11 @@ automatic PR summaries, configure the composite action as described in
 
 Give each export a distinct path, separate from every input, the selected
 waiver file and any explicitly selected rule catalog. A conflicting destination
-exits with `2` before any export is written. secguard prepares every export before
-it changes a file; sequential publication can still leave a mixed set after a later
-I/O error. Use the optional completion marker and verification command in
-[output safety](output-safety.md) when a consumer needs evidence that all selected
-exports were completed.
+exits with `2`, in nearly all cases before any export is written. secguard prepares
+every export before it changes a file; sequential publication can still leave a mixed
+set after a later I/O error. Use the optional completion marker and verification
+command in [output safety](output-safety.md) when a consumer needs evidence that all
+selected exports were completed.
 
 secguard also offers opt-in `--minimize-metadata` on `scan check`,
 `scan normalize` and `report`. Read the [field policy](metadata-policy.md) before

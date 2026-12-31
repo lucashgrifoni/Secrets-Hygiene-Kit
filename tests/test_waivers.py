@@ -134,6 +134,21 @@ def test_waiver_scope_rejects_parent_traversal():
         _waiver(path="../outside/key.txt")
 
 
+@pytest.mark.parametrize("path", ["**/.", "**/./", "docs/**/.", "**\\.", "./*/./.", "docs/."])
+def test_a_waiver_scope_does_not_end_in_a_dot_segment(path):
+    """The dot was dropped, so `**/.` covered every file and did not look like it."""
+    with pytest.raises(ValueError, match='cannot end in "/."'):
+        _waiver(path=path)
+
+
+@pytest.mark.parametrize(
+    ("path", "kept"),
+    [("./**", "**"), ("**/.*", "**/.*"), ("**/.env", "**/.env"), ("docs/./*.md", "docs/*.md")],
+)
+def test_the_other_dots_of_a_waiver_scope_are_still_accepted(path, kept):
+    assert _waiver(path=path).path == kept
+
+
 def test_waiver_scope_normalizes_windows_separators():
     assert _waiver(path=r"tests\fixtures\dummy.py").path == "tests/fixtures/dummy.py"
 
@@ -207,8 +222,20 @@ def test_next_id_continues_the_sequence_for_the_current_year():
     assert document.next_id(date(2027, 1, 1)) == "WV-2027-001"
 
 
-def test_next_id_ignores_ids_that_do_not_follow_the_sequence():
-    document = new_waiver_document([_waiver(id="WV-2026-legacy")])
+def test_next_id_continues_a_sequence_made_from_a_date_and_a_time():
+    document = new_waiver_document([_waiver(id="WV-2026-202608041530")])
+
+    assert document.next_id(date(2026, 8, 4)) == "WV-2026-202608041531"
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    ["legacy", "\u00b2\u00b2\u00b2", "9" * 5000],
+    ids=["a word", "superscripts", "5,000 digits"],
+)
+def test_next_id_ignores_ids_that_do_not_follow_the_sequence(sequence):
+    """int() refuses superscript digits, and more than 4,300 digits."""
+    document = new_waiver_document([_waiver(id=f"WV-2026-{sequence}")])
 
     assert document.next_id(date(2026, 8, 4)) == "WV-2026-001"
 

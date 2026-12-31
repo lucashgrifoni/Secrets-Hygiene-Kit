@@ -455,6 +455,14 @@ jobs:
                   raise SystemExit(f"fixture canary leaked into {name}")
           PY
 
+      # The runner fails a step that prints its `echo` command with a value other than on or
+      # off. Here that text is the path of a finding, which the runner must not read.
+      - name: Check that a printed path is not a runner command
+        if: endsWith(matrix.case, 'pass')
+        run: |
+          printf '[{"RuleID": "aws-access-token", "File": "##[echo]x", "StartLine": 1}]' > ci-action/command.json
+          secguard scan check --input ci-action/command.json --fail-on none
+
   pr-comment:
     name: PR comment publication contract
     if: >-

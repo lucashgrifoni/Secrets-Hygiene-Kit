@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -330,6 +331,133 @@ def test_a_waiver_written_by_add_is_readable_by_check(tmp_path):
     )
 
     assert result.exit_code == 0
+
+
+def _add_waiver(path: Path, *options: str):
+    required = {
+        "--rule": "gitleaks:aws-access-token",
+        "--path": "b.py",
+        "--reason": "Intentional detector fixture.",
+        "--owner": "appsec@example.invalid",
+        "--approver": "security-lead",
+        "--expires": "2026-09-01",
+        "--today": TODAY.isoformat(),
+    }
+    arguments = [part for option in required.items() for part in option]
+    return runner.invoke(app, ["waivers", "add", "--file", str(path), *arguments, *options])
+
+
+NEW_ENTRY = """\
+- id: WV-2026-002
+  rule: gitleaks:aws-access-token
+  path: b.py
+  reason: Intentional detector fixture.
+  owner: appsec@example.invalid
+  expires_at: 2026-09-01
+  approver: security-lead
+"""
+
+REVIEWED_WAIVERS = """\
+# Exceptions of the payments team.
+schema: "secguard.waiver/v1"
+
+waivers:
+  # Reviewed again every quarter.
+  - rule: 'gitleaks:aws-access-token'  # this detector only
+    id: WV-2026-001
+    path: tests/fixtures/dummy.py
+    owner: &team appsec@example.invalid
+    approver: *team
+    expires_at: 2026-12-01
+    reason: >-
+      Intentional fixture,
+      not a real credential.
+"""
+
+
+@pytest.mark.parametrize(
+    ("text", "between", "indent"),
+    [
+        pytest.param(REVIEWED_WAIVERS, "", "  ", id="as documented"),
+        pytest.param(REVIEWED_WAIVERS.replace("\n  ", "\n"), "", "", id="list not indented"),
+        pytest.param(REVIEWED_WAIVERS.replace("\n  ", "\n    "), "", "    ", id="four spaces"),
+        pytest.param(REVIEWED_WAIVERS.rstrip("\n"), "\n", "  ", id="no line ending at the end"),
+        pytest.param("\ufeff" + REVIEWED_WAIVERS, "", "  ", id="byte order mark"),
+        pytest.param(
+            REVIEWED_WAIVERS + "    # Approved in INC-7.\n", "\n", "  ", id="comment at the end"
+        ),
+    ],
+)
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"])
+def test_waivers_add_leaves_the_text_of_the_file_as_it_is(
+    tmp_path, text, between, indent, line_ending
+):
+    """Comments hold review notes. One at the end stays with the entry above it."""
+    waiver_file = tmp_path / "waivers.yaml"
+    before = text.replace("\n", line_ending).encode()
+    waiver_file.write_bytes(before)
+
+    planned = _add_waiver(waiver_file, "--dry-run")
+    assert waiver_file.read_bytes() == before
+    result = _add_waiver(waiver_file)
+
+    assert (planned.exit_code, result.exit_code) == (0, 0), result.output
+    assert "warning" not in planned.output + result.output
+    added = between + textwrap.indent(NEW_ENTRY, indent)
+    assert waiver_file.read_bytes() == before + added.replace("\n", line_ending).encode()
+
+
+def test_waivers_add_keeps_the_comments_of_the_starter_file(tmp_path):
+    waiver_file = tmp_path / ".secguard" / "waivers.yaml"
+    runner.invoke(app, ["init", str(tmp_path), "--ci", "none"])
+    starter = waiver_file.read_text(encoding="utf-8")
+
+    _add_waiver(waiver_file, "--id", "WV-2026-002")
+
+    assert "# Add only reviewed" in starter
+    expected = starter.replace("waivers: []", "waivers:") + NEW_ENTRY
+    assert waiver_file.read_text(encoding="utf-8") == expected
+
+
+def test_waivers_add_does_not_write_through_a_link(tmp_path, monkeypatch):
+    waiver_file = tmp_path / "waivers.yaml"
+    waiver_file.write_text(REVIEWED_WAIVERS, encoding="utf-8")
+    monkeypatch.setattr(Path, "is_symlink", lambda path: path == waiver_file)
+
+    result = _add_waiver(waiver_file)
+
+    assert result.exit_code == 2
+    assert "refusing to write through a symlink" in result.output
+    assert waiver_file.read_text(encoding="utf-8") == REVIEWED_WAIVERS
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '# note\nschema: "secguard.waiver/v1"\nwaivers: [ENTRY]\n',
+        '# note\n{"schema": "secguard.waiver/v1", "waivers": [ENTRY]}\n',
+        "# note\nwaivers:\n  - ENTRY\nschema: |-\n  secguard.waiver/v1\n",
+        '# note\nschema: "secguard.waiver/v1"\nwaivers:\n  - ENTRY\n...\n',
+    ],
+    ids=["flow list", "json", "key after the list", "end marker"],
+)
+def test_waivers_add_says_when_the_comments_are_lost(tmp_path, text):
+    """An entry at the end would break these files or change a value. 1.1.0 said nothing."""
+    entry = yaml.safe_load(ACTIVE_WAIVER_FILE)["waivers"][0]
+    waiver_file = tmp_path / "waivers.yaml"
+    waiver_file.write_text(text.replace("ENTRY", json.dumps(entry, default=str)), encoding="utf-8")
+
+    for options in (["--dry-run"], []):
+        assert "# note" in waiver_file.read_text(encoding="utf-8")
+        result = _add_waiver(waiver_file, *options)
+        assert result.exit_code == 0
+        assert "without its comments" in result.output
+
+    listed = runner.invoke(app, ["waivers", "list", "--file", str(waiver_file)])
+    assert [line.split("\t")[0] for line in listed.stdout.splitlines()] == [
+        "WV-2026-001",
+        "WV-2026-002",
+    ]
 
 
 # ---------------------------------------------------------------------- init

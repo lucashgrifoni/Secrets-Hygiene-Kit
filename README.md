@@ -216,7 +216,20 @@ Replace `YYYY-MM-DD` with a future date.
 - `*` matches within a path segment; `**` can cross directories.
 - Expired waivers suppress nothing and block the gate, even without a matching finding.
 - New waivers added through the CLI must expire within 365 days. Expiries beyond
-  90 days produce a warning. `waivers add` rewrites the file without its comments.
+  90 days produce a warning.
+- After version 1.1.0, `waivers add` writes the new entry at the end of the file and
+  leaves the rest as it is; 1.1.0 rewrites the file without its comments. This works for
+  the file from `secguard init` and for a list in block style, as above, with only
+  comments after it. Any other file is still rewritten, and a warning says so, also with
+  `--dry-run`. Run one `waivers add` at a time on a file, because parallel runs can lose
+  entries.
+- After version 1.1.0, a file with something that a review can miss exits with `2`, such
+  as a key given twice, a quote left open over the next entries, a YAML tag or a line
+  break that Git does not show. This also applies to a `--rules` file. The
+  [compatibility page](docs/compatibility.md#documents-and-schema-evolution) has the full list. 1.1.0
+  accepts these files.
+- After version 1.1.0, a path that ends in `/.` exits with `2`. In 1.1.0 the dot is
+  dropped, and `**/.` covers every file.
 - Detector-scoped waivers must collectively cover every rule in a combined
   finding. Partial coverage leaves the finding active and produces a notice.
 - A canonical `secret-type:` scope covers that type across detectors and requires
@@ -329,6 +342,11 @@ secguard scan check --input gitleaks.json --rules .secguard/rules.yaml
 
 A file at `.secguard/rules.yaml` is not loaded automatically. Overrides that
 lower severity emit a warning and need review alongside the waiver policy.
+After version 1.1.0, an entry also counts in another spelling of a detector or rule
+name, such as `generic_api_key` for `generic-api-key`. Letter case makes no difference,
+nor does the choice of space or punctuation between two words, but `slack-webhook` is not
+`SlackWebhook`. In 1.1.0, an entry for a packaged rule needs its exact name, or it has no
+effect.
 
 The 13 response playbooks cover:
 
@@ -366,7 +384,8 @@ metadata. Review exported reports before sharing them.
 For `check`, `report` and `normalize`, use destinations distinct from every
 scanner input, the selected waiver policy and the explicitly selected rule
 catalog. Each export also needs a separate destination. Conflicts, file aliases
-and invalid file/directory layouts exit with `2` before any export is written.
+and invalid file/directory layouts exit with `2` before any export is written,
+except for two names of one new file that only the filesystem can match.
 secguard prepares every export before it changes a file; a later publication
 failure can still leave a mixed set. Optional completion markers make that set
 verifiable. See [output safety](docs/output-safety.md) for guarantees and recovery,

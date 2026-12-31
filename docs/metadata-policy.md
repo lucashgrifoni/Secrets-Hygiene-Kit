@@ -23,7 +23,7 @@ external services. The default remains the existing metadata-preserving mode.
 | DefectDojo | Active findings | Minimized titles/descriptions; same severity and stable unique IDs; use the documented ID matching settings |
 | Remediation exchange | Active findings | Existing allowlist already excludes these prose fields; exchange identity and content remain unchanged |
 | Markdown, PR draft and scan console | Reconciled allowlist | Existing minimal fields remain; any waiver prose used for diagnostics is minimized |
-| Processing errors, warnings and write notices | These three commands | Generic diagnostics and output notices, including one from `scan check` and `report` when the default waiver file is absent; inspect originals locally to diagnose details |
+| Processing errors, warnings and write notices | These three commands | Generic diagnostics and output notices; inspect originals locally to diagnose details. After version 1.1.0, the notice that the default waiver file is absent is kept, because it names only the default path |
 
 There is no separate logging backend. The diagnostic policy covers the console
 stdout/stderr produced inside these commands after argument parsing. Parser

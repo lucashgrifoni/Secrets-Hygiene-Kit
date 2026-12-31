@@ -137,6 +137,15 @@ def test_repository_validation_does_not_echo_values(findings, repository):
     assert str(caught.value) == "remediation export rejected an invalid field or repository"
 
 
+def test_the_limit_of_active_findings_is_named(findings):
+    """The error blamed the name of the repository."""
+    first = findings.findings[0]
+    many = [first.model_copy(update={"line": line}) for line in range(1, 10_002)]
+    with pytest.raises(FindingError, match="at most 10000 active findings; this check has 10001"):
+        export(FindingDocument(findings=many))
+    assert len(export(FindingDocument(findings=many[1:])).findings) == 10_000
+
+
 @pytest.mark.parametrize(
     "mutation",
     [

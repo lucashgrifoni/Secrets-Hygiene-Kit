@@ -370,7 +370,7 @@ def load_synthetic_scan_file(path: Path, catalog: RuleCatalog | None = None) -> 
     except ValueError as exc:
         raise FindingParseError(f"{path}: JSON contains an unsupported numeric value") from exc
     except OSError as exc:
-        raise FindingParseError(f"cannot read finding file {path}: {exc.strerror or exc}") from exc
+        raise FindingParseError(f"cannot read finding file {path}: {exc}") from exc
 
     if not isinstance(content, dict):
         raise FindingParseError(f"finding file must contain a JSON object: {path}")

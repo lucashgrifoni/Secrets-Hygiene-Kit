@@ -172,9 +172,7 @@ def _write_template(
         try:
             target.write_text(_read_template(source_name), encoding="utf-8", newline="\n")
         except OSError as exc:
-            raise InitDestinationError(
-                f"cannot write starter file {target}: {exc.strerror}"
-            ) from exc
+            raise InitDestinationError(f"cannot write starter file {target}: {exc}") from exc
         return "overwritten"
 
     _assert_write_path_is_safe(destination, target)
@@ -186,7 +184,7 @@ def _write_template(
     except FileExistsError:
         return "skipped"
     except OSError as exc:
-        raise InitDestinationError(f"cannot write starter file {target}: {exc.strerror}") from exc
+        raise InitDestinationError(f"cannot write starter file {target}: {exc}") from exc
 
     return "created"
 

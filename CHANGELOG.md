@@ -1,5 +1,89 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+Some files and paths that 1.0.0 and 1.1.0 accepted now exit with `2`.
+
+- Exit with `2` for a waiver file or a `--rules` file with something that a review can
+  miss. Each of these could let the gate pass:
+  - A key given twice. The second value replaced the one that a reviewer had read. In a
+    merge of a list, such as `<<: [*a, *b]`, the PyYAML version decided which value counts.
+  - A quote left open over the entries below it. It turned them into text, even when a
+    comment closed it.
+  - In a `--rules` file, a key with a character that does not show, such as U+00A0 or
+    U+200B, or a key in quotes with a space at its start or end. With U+00A0 after
+    `gitleaks`, an empty block replaced all packaged Gitleaks rules.
+  - A line break that Git does not show: U+0085, U+2028, U+2029 or a lone carriage
+    return. A waiver after it looked like the rest of a comment.
+  - A YAML tag. `!!binary` hid a path in base64, and `!!null critical` had no severity.
+    A tag that did not fit its value, such as `!!bool x`, ended in a traceback with that
+    text and exit `1`. `severity: &critical`, a name for an empty value, is refused too.
+
+  This also refuses some harmless files. To correct one:
+  - Give each key once. Merge one mapping, as in `<<: *a`, and write the other values out.
+  - Type an ordinary space or line break where the character stands for one, and delete it
+    elsewhere. The entry still matches a rule that the scanner reports with that character,
+    unless another entry, a packaged rule or a secret type has a `-` in its place.
+  - Write the value without the tag or the `&`, in quotes if it has to stay text.
+  - Indent the next lines of a quoted text more than its entry. Between brackets, keep
+    the text on one line.
+- Exit with `2` for a waiver path that ends in `/.`. The dot was dropped, so `**/.`
+  covered every file. Write the path without it.
+- Apply an entry of a `--rules` file to the packaged rule with the same name in another
+  spelling: `generic_api_key` to `generic-api-key`, or a block `Gitleaks` to `gitleaks`.
+  It had no effect, so a rule that the file raised to Critical could still pass the gate,
+  and nothing said so. An entry that lowers a severity now counts too, and the usual
+  notice names it.
+- Compare rule names by all their letters. The ones outside `a-z` were ignored, so the
+  entry of one rule named in another alphabet applied to every other rule named in it: a
+  mild one lowered them all, and a strict one raised them all. A rule without an entry of
+  its own now gets the entry or the secret type for the part of its name in `a-z`, if
+  there is one, or else the fallback type. An accent matches however it is typed.
+- Exit with `2` instead of writing an export or a waiver file through a linked
+  directory below the current one when the path uses another name of the current
+  directory: the `\\?\` prefix or a short name on Windows, `//` at the start, another
+  letter case on macOS, or a link to it. The file was written where the link leads. If a
+  run stops with this error, give the path of the real directory. `waivers add` also
+  refuses the `\??\` prefix now, as exports did before.
+- Put a backslash inside printed text that a CI runner reads as a command, as in
+  `#\#[error]`. JSON on stdout has `#\u0023[error]`, which is the same data. A path, a
+  rule, a waiver field or a file name could hide a line of the log or add an annotation
+  on GitHub Actions, and replace the result of a blocked step on Azure Pipelines.
+  Exports and exit codes stay the same.
+- Exit with `2` for a Betterleaks 2.x JSON Lines report with a record that is neither
+  a finding nor the scan, or that has an empty list of findings and no scan. 1.1.0
+  ignored it before the scan record. With `--format betterleaks`, the output of
+  `betterleaks validate --jsonl` placed before a clean scan passed the gate with a live
+  credential in it. Automatic detection refused that file, but not one that starts with
+  a finding. Fields that secguard does not know are still ignored.
+
+### Changed
+
+- `waivers add` writes the new entry at the end of the waiver file and leaves the rest
+  as it is, comments included. Earlier versions rewrote the file without its comments.
+  A file that does not end with a list in block style is still rewritten, now with a
+  warning, also with `--dry-run`.
+- `scan verify-outputs` names the export and says what is wrong with it. It accepts a
+  complete set behind a linked directory, which 1.1.0 refuses with `2` when that
+  directory is below the current one; an export that is itself a link is still
+  refused. It does not read an export of another size, and it refuses a terminal such
+  as `CON` or `/dev/tty` instead of waiting for the keyboard.
+- Exit with `2` when two exports are names of one new file that only the filesystem
+  can match, such as `report.json` and `REPORT.json` on macOS. The second one replaced
+  the first.
+- Errors say more. When exports cannot be published, `scan check` tells if some of
+  them may have changed. Filesystem errors have the error number and the file. The
+  remediation export names its limit of 10,000 active findings instead of blaming the
+  repository. `--minimize-metadata` keeps the notice that the default waiver file is
+  absent. An error or a note stays on one line when a file name has a line break or a
+  color code.
+- The experimental Hub bridge ends with `2` in a folder that refuses new files. On
+  Windows with Python 3.12 it kept trying; with `--apply`, it had already changed the
+  database and removed the previous preview. A preview now has LF line ends on Windows
+  and can be written in a folder with a longer path.
+
 ## [1.1.0] - 2026-12-29
 
 - Read Betterleaks 2.x JSON and JSON Lines reports with `--format betterleaks`
